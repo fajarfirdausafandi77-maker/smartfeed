@@ -1,0 +1,6058 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Smart Feed by Fajar Afandi</title>
+  <meta name="description" content="Aplikasi formulasi pakan ternak berbasis LP Optimizer. Sapi, Domba, Kambing, Ayam Broiler & Petelur." />
+  <meta name="theme-color" content="#16a34a" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌿</text></svg>" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { height: 100%; width: 100%; background: #f1f5f9; }
+    body { height: 100%; width: 100%; overflow: hidden; background: #f1f5f9;
+           /* iOS safe area support */
+           padding-bottom: env(safe-area-inset-bottom, 0px);
+           padding-bottom: constant(safe-area-inset-bottom, 0px); }
+    #root { 
+      /* Use dynamic viewport height - works on mobile browsers with address bar */
+      height: 100dvh;
+      height: -webkit-fill-available;
+      height: 100vh; /* fallback */
+      width: 100%; 
+      display: flex; 
+      justify-content: center; 
+      overflow: hidden;
+    }
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: #e2e8f0; outline: none; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; cursor: pointer; }
+    input[type=number] { -moz-appearance: textfield; }
+    input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; }
+    ::-webkit-scrollbar { width: 3px; height: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 2px; }
+    * { -webkit-tap-highlight-color: transparent; }
+    select { -webkit-appearance: none; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%2364748b' d='M1 1l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; padding-right: 28px !important; }
+  
+    /* Fix 100vh on mobile browsers */
+    @supports (height: 100dvh) {
+      #root { height: 100dvh; }
+    }
+    @supports (-webkit-fill-available) {
+      #root { height: -webkit-fill-available; }
+    }
+    /* Prevent overscroll bounce on iOS */
+    body { overscroll-behavior: none; position: fixed; width: 100%; }
+    /* Ensure bottom nav always visible */
+    .bottom-nav-safe {
+      padding-bottom: max(env(safe-area-inset-bottom), 8px);
+    }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="root"></div>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+  <script>
+const {
+  useState,
+  useMemo,
+  useCallback
+} = React;
+
+// ── THEME ──────────────────────────────────────────
+// T and CAT defined in UI section below
+
+// ── LP SOLVER ──────────────────────────────────────
+function solveSimplex(cMin, rawCons, n) {
+  const BIG = 1e6,
+    EPS = 1e-8,
+    m = rawCons.length;
+  const cons = rawCons.map(c => c.b < -EPS ? {
+    type: c.type === "le" ? "ge" : c.type === "ge" ? "le" : "eq",
+    a: c.a.map(v => -v),
+    b: -c.b
+  } : c);
+  let nS = 0,
+    nA = 0;
+  for (const c of cons) {
+    if (c.type === "le") nS++;else if (c.type === "ge") {
+      nS++;
+      nA++;
+    } else nA++;
+  }
+  const N = n + nS + nA,
+    T2 = Array.from({
+      length: m + 1
+    }, () => new Float64Array(N + 1));
+  const basis = new Int32Array(m),
+    isArt = new Uint8Array(N);
+  let si = n,
+    ai = n + nS;
+  for (let i = 0; i < m; i++) {
+    const c = cons[i];
+    for (let j = 0; j < n; j++) T2[i][j] = c.a[j];
+    T2[i][N] = Math.max(0, c.b);
+    if (c.type === "le") {
+      T2[i][si] = 1;
+      basis[i] = si++;
+    } else if (c.type === "ge") {
+      T2[i][si++] = -1;
+      T2[i][ai] = 1;
+      isArt[ai] = 1;
+      basis[i] = ai++;
+    } else {
+      T2[i][ai] = 1;
+      isArt[ai] = 1;
+      basis[i] = ai++;
+    }
+  }
+  for (let j = 0; j < n; j++) T2[m][j] = -cMin[j];
+  for (let j = n + nS; j < N; j++) T2[m][j] = -BIG;
+  for (let i = 0; i < m; i++) {
+    if (isArt[basis[i]]) {
+      const f = T2[m][basis[i]];
+      for (let j = 0; j <= N; j++) T2[m][j] -= f * T2[i][j];
+    }
+  }
+  for (let it = 0; it < 200000; it++) {
+    let pc = -1,
+      best = EPS;
+    for (let j = 0; j < N; j++) if (T2[m][j] > best) {
+      best = T2[m][j];
+      pc = j;
+    }
+    if (pc < 0) break;
+    let pr = -1,
+      minR = Infinity;
+    for (let i = 0; i < m; i++) {
+      if (T2[i][pc] > EPS) {
+        const r = T2[i][N] / T2[i][pc];
+        if (r < minR) {
+          minR = r;
+          pr = i;
+        }
+      }
+    }
+    if (pr < 0) return {
+      status: "unbounded"
+    };
+    basis[pr] = pc;
+    const pv = T2[pr][pc];
+    for (let j = 0; j <= N; j++) T2[pr][j] /= pv;
+    for (let i = 0; i <= m; i++) {
+      if (i !== pr) {
+        const f = T2[i][pc];
+        if (Math.abs(f) > 1e-13) for (let j = 0; j <= N; j++) T2[i][j] -= f * T2[pr][j];
+      }
+    }
+  }
+  for (let i = 0; i < m; i++) if (isArt[basis[i]] && T2[i][N] > 1e-4) return {
+    status: "infeasible"
+  };
+  const x = new Array(n).fill(0);
+  for (let i = 0; i < m; i++) if (basis[i] < n) x[basis[i]] = Math.max(0, T2[i][N]);
+  return {
+    status: "optimal",
+    x
+  };
+}
+function runOptimize(ings, inclBounds, nutCons) {
+  const n = ings.length;
+  if (n < 2) return {
+    status: "error",
+    msg: "Pilih minimal 2 bahan pakan."
+  };
+  const lb = ings.map(g => inclBounds[g.id]?.min ?? 0);
+  const ub = ings.map(g => inclBounds[g.id]?.max ?? 100);
+  const costC = ings.map(g => g.price / (g.dm / 100));
+  const K = 100 - lb.reduce((s, v) => s + v, 0);
+  if (K < -1e-4) return {
+    status: "infeasible",
+    msg: "Total minimum inclusion melebihi 100%."
+  };
+  const cons = [];
+  for (let i = 0; i < n; i++) {
+    const a = new Array(n).fill(0);
+    a[i] = 1;
+    cons.push({
+      type: "le",
+      a,
+      b: ub[i] - lb[i]
+    });
+  }
+  cons.push({
+    type: "eq",
+    a: new Array(n).fill(1),
+    b: K
+  });
+  for (const nc of nutCons) {
+    if (!nc.active) continue;
+    const lbAdj = ings.reduce((s, g, i) => s + (g[nc.key] || 0) * lb[i] / 100, 0);
+    const coeffs = ings.map(g => (g[nc.key] || 0) / 100);
+    if (nc.max != null) cons.push({
+      type: "le",
+      a: coeffs,
+      b: nc.max - lbAdj
+    });
+    if (nc.min != null) cons.push({
+      type: "ge",
+      a: coeffs,
+      b: nc.min - lbAdj
+    });
+  }
+  const res = solveSimplex(costC, cons, n);
+  if (res.status !== "optimal") return {
+    status: "infeasible",
+    msg: "Tidak ada solusi. Coba perlonggar batasan nutrisi atau inklusi bahan."
+  };
+  const xDM = res.x.map((q, i) => q + lb[i]);
+  const xAFraw = xDM.map((v, i) => v * (100 / ings[i].dm));
+  const sumAF = xAFraw.reduce((s, v) => s + v, 0);
+  const xAF = xAFraw.map(v => sumAF > 0 ? v / sumAF * 100 : 0);
+  const NKEYS = ["cp", "ee", "cf", "ash", "nfe", "tdn", "me", "nem", "neg", "ca", "p", "ndf", "adf"];
+  const nutLvls = Object.fromEntries(NKEYS.map(k => [k, ings.reduce((s, g, i) => s + (g[k] || 0) * xDM[i] / 100, 0)]));
+  const costDM = ings.reduce((s, g, i) => s + g.price / (g.dm / 100) * xDM[i] / 100, 0);
+  return {
+    status: "optimal",
+    inclusions: ings.map((g, i) => ({
+      ...g,
+      pctDM: xDM[i],
+      pctAF: xAF[i],
+      costContrib: g.price / (g.dm / 100) * xDM[i] / 100
+    })).filter(r => r.pctDM > 0.01),
+    nutLvls,
+    costDM
+  };
+}
+
+// ── NUTRIENT META ──────────────────────────────────
+const NUT_META = [{
+  key: "cp",
+  label: "Protein Kasar (CP)",
+  unit: "% BK",
+  color: "#059669",
+  group: "Proksimat"
+}, {
+  key: "ee",
+  label: "Lemak Kasar (EE)",
+  unit: "% BK",
+  color: "#d97706",
+  group: "Proksimat"
+}, {
+  key: "cf",
+  label: "Serat Kasar (CF)",
+  unit: "% BK",
+  color: "#7c3aed",
+  group: "Proksimat"
+}, {
+  key: "tdn",
+  label: "TDN",
+  unit: "% BK",
+  color: "#ea580c",
+  group: "Energi"
+}, {
+  key: "me",
+  label: "ME",
+  unit: "Mcal/kg BK",
+  color: "#dc2626",
+  group: "Energi"
+}, {
+  key: "nem",
+  label: "NEm",
+  unit: "Mcal/kg BK",
+  color: "#c2410c",
+  group: "Energi"
+}, {
+  key: "neg",
+  label: "NEg",
+  unit: "Mcal/kg BK",
+  color: "#b45309",
+  group: "Energi"
+}, {
+  key: "ca",
+  label: "Kalsium (Ca)",
+  unit: "% BK",
+  color: "#0891b2",
+  group: "Mineral"
+}, {
+  key: "p",
+  label: "Fosfor (P)",
+  unit: "% BK",
+  color: "#0284c7",
+  group: "Mineral"
+}, {
+  key: "ndf",
+  label: "NDF",
+  unit: "% BK",
+  color: "#9333ea",
+  group: "Serat"
+}, {
+  key: "adf",
+  label: "ADF",
+  unit: "% BK",
+  color: "#a21caf",
+  group: "Serat"
+}];
+
+// ── ANIMAL DATABASE ────────────────────────────────
+const ANIMALS = {
+  sapi_potong: {
+    label: "Sapi Potong",
+    icon: "🐂",
+    phases: [{
+      id: "starter",
+      label: "Starter",
+      sub: "0–3 bln",
+      active: ["cp", "tdn", "me", "cf", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 14,
+          max: 16
+        },
+        tdn: {
+          min: 66,
+          max: 72
+        },
+        me: {
+          min: 2.55,
+          max: 2.79
+        },
+        nem: {
+          min: 1.55,
+          max: 1.70
+        },
+        neg: {
+          min: 0.85,
+          max: 1.05
+        },
+        cf: {
+          min: 15,
+          max: 22
+        },
+        ee: {
+          min: 2,
+          max: 7
+        },
+        ca: {
+          min: 0.55,
+          max: 0.70
+        },
+        p: {
+          min: 0.28,
+          max: 0.40
+        },
+        ndf: {
+          min: 28,
+          max: 38
+        },
+        adf: {
+          min: 18,
+          max: 28
+        }
+      }
+    }, {
+      id: "grower",
+      label: "Grower",
+      sub: "3–6 bln",
+      active: ["cp", "tdn", "me", "cf", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 70,
+          max: 75
+        },
+        me: {
+          min: 2.71,
+          max: 2.91
+        },
+        nem: {
+          min: 1.60,
+          max: 1.75
+        },
+        neg: {
+          min: 1.00,
+          max: 1.20
+        },
+        cf: {
+          min: 13,
+          max: 20
+        },
+        ee: {
+          min: 2,
+          max: 7
+        },
+        ca: {
+          min: 0.50,
+          max: 0.65
+        },
+        p: {
+          min: 0.25,
+          max: 0.35
+        },
+        ndf: {
+          min: 26,
+          max: 35
+        },
+        adf: {
+          min: 16,
+          max: 25
+        }
+      }
+    }, {
+      id: "finisher",
+      label: "Finisher",
+      sub: "6+ bln",
+      active: ["cp", "tdn", "me", "cf", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 10,
+          max: 12
+        },
+        tdn: {
+          min: 74,
+          max: 80
+        },
+        me: {
+          min: 2.87,
+          max: 3.10
+        },
+        nem: {
+          min: 1.65,
+          max: 1.80
+        },
+        neg: {
+          min: 1.10,
+          max: 1.35
+        },
+        cf: {
+          min: 12,
+          max: 18
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.40,
+          max: 0.55
+        },
+        p: {
+          min: 0.22,
+          max: 0.32
+        },
+        ndf: {
+          min: 24,
+          max: 32
+        },
+        adf: {
+          min: 14,
+          max: 22
+        }
+      }
+    }]
+  },
+  sapi_perah: {
+    label: "Sapi Perah",
+    icon: "🐄",
+    phases: [{
+      id: "lakt_awal",
+      label: "Laktasi Awal",
+      sub: "0–3 bln",
+      active: ["cp", "tdn", "me", "cf", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 17,
+          max: 19
+        },
+        tdn: {
+          min: 72,
+          max: 78
+        },
+        me: {
+          min: 2.79,
+          max: 3.02
+        },
+        nem: {
+          min: 1.68,
+          max: 1.88
+        },
+        neg: {
+          min: 1.08,
+          max: 1.28
+        },
+        cf: {
+          min: 14,
+          max: 20
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        ca: {
+          min: 0.65,
+          max: 0.80
+        },
+        p: {
+          min: 0.40,
+          max: 0.55
+        },
+        ndf: {
+          min: 28,
+          max: 38
+        },
+        adf: {
+          min: 18,
+          max: 28
+        }
+      }
+    }, {
+      id: "lakt_puncak",
+      label: "Laktasi Puncak",
+      sub: "3–6 bln",
+      active: ["cp", "tdn", "me", "cf", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 16,
+          max: 18
+        },
+        tdn: {
+          min: 74,
+          max: 80
+        },
+        me: {
+          min: 2.87,
+          max: 3.10
+        },
+        nem: {
+          min: 1.74,
+          max: 1.94
+        },
+        neg: {
+          min: 1.14,
+          max: 1.34
+        },
+        cf: {
+          min: 12,
+          max: 18
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        ca: {
+          min: 0.60,
+          max: 0.75
+        },
+        p: {
+          min: 0.38,
+          max: 0.50
+        },
+        ndf: {
+          min: 26,
+          max: 36
+        },
+        adf: {
+          min: 16,
+          max: 26
+        }
+      }
+    }, {
+      id: "lakt_akhir",
+      label: "Laktasi Akhir",
+      sub: "6+ bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 14,
+          max: 16
+        },
+        tdn: {
+          min: 66,
+          max: 73
+        },
+        me: {
+          min: 2.56,
+          max: 2.83
+        },
+        nem: {
+          min: 1.55,
+          max: 1.72
+        },
+        neg: {
+          min: 0.95,
+          max: 1.12
+        },
+        cf: {
+          min: 14,
+          max: 22
+        },
+        ee: {
+          min: 2,
+          max: 7
+        },
+        ca: {
+          min: 0.55,
+          max: 0.70
+        },
+        p: {
+          min: 0.35,
+          max: 0.45
+        },
+        ndf: {
+          min: 28,
+          max: 38
+        },
+        adf: {
+          min: 18,
+          max: 28
+        }
+      }
+    }, {
+      id: "kering",
+      label: "Masa Kering",
+      sub: "Dry period",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 58,
+          max: 65
+        },
+        me: {
+          min: 2.25,
+          max: 2.52
+        },
+        nem: {
+          min: 1.35,
+          max: 1.52
+        },
+        neg: {
+          min: 0.75,
+          max: 0.92
+        },
+        cf: {
+          min: 18,
+          max: 26
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.40,
+          max: 0.55
+        },
+        p: {
+          min: 0.28,
+          max: 0.38
+        },
+        ndf: {
+          min: 30,
+          max: 42
+        },
+        adf: {
+          min: 20,
+          max: 32
+        }
+      }
+    }]
+  },
+  domba: {
+    label: "Domba",
+    icon: "🐏",
+    phases: [{
+      id: "starter",
+      label: "Starter",
+      sub: "0–2 bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 16,
+          max: 18
+        },
+        tdn: {
+          min: 68,
+          max: 75
+        },
+        me: {
+          min: 2.63,
+          max: 2.91
+        },
+        nem: {
+          min: 1.58,
+          max: 1.76
+        },
+        neg: {
+          min: 0.98,
+          max: 1.16
+        },
+        cf: {
+          min: 12,
+          max: 20
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.50,
+          max: 0.65
+        },
+        p: {
+          min: 0.28,
+          max: 0.40
+        },
+        ndf: {
+          min: 25,
+          max: 35
+        },
+        adf: {
+          min: 15,
+          max: 25
+        }
+      }
+    }, {
+      id: "grower",
+      label: "Grower",
+      sub: "2–4 bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 14,
+          max: 16
+        },
+        tdn: {
+          min: 65,
+          max: 72
+        },
+        me: {
+          min: 2.52,
+          max: 2.79
+        },
+        nem: {
+          min: 1.52,
+          max: 1.68
+        },
+        neg: {
+          min: 0.92,
+          max: 1.08
+        },
+        cf: {
+          min: 14,
+          max: 22
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.45,
+          max: 0.60
+        },
+        p: {
+          min: 0.25,
+          max: 0.36
+        },
+        ndf: {
+          min: 27,
+          max: 37
+        },
+        adf: {
+          min: 17,
+          max: 27
+        }
+      }
+    }, {
+      id: "finisher",
+      label: "Finisher",
+      sub: "4+ bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 68,
+          max: 74
+        },
+        me: {
+          min: 2.63,
+          max: 2.87
+        },
+        nem: {
+          min: 1.58,
+          max: 1.74
+        },
+        neg: {
+          min: 0.98,
+          max: 1.14
+        },
+        cf: {
+          min: 12,
+          max: 20
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.40,
+          max: 0.55
+        },
+        p: {
+          min: 0.22,
+          max: 0.32
+        },
+        ndf: {
+          min: 24,
+          max: 34
+        },
+        adf: {
+          min: 14,
+          max: 24
+        }
+      }
+    }, {
+      id: "bunting",
+      label: "Induk Bunting",
+      sub: "Trimester akhir",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 60,
+          max: 66
+        },
+        me: {
+          min: 2.33,
+          max: 2.56
+        },
+        nem: {
+          min: 1.40,
+          max: 1.54
+        },
+        neg: {
+          min: 0.80,
+          max: 0.94
+        },
+        cf: {
+          min: 15,
+          max: 25
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.45,
+          max: 0.60
+        },
+        p: {
+          min: 0.25,
+          max: 0.38
+        },
+        ndf: {
+          min: 28,
+          max: 40
+        },
+        adf: {
+          min: 18,
+          max: 30
+        }
+      }
+    }, {
+      id: "laktasi",
+      label: "Induk Laktasi",
+      sub: "0–3 bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 15,
+          max: 17
+        },
+        tdn: {
+          min: 65,
+          max: 72
+        },
+        me: {
+          min: 2.52,
+          max: 2.79
+        },
+        nem: {
+          min: 1.52,
+          max: 1.68
+        },
+        neg: {
+          min: 0.92,
+          max: 1.08
+        },
+        cf: {
+          min: 13,
+          max: 21
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.55,
+          max: 0.70
+        },
+        p: {
+          min: 0.30,
+          max: 0.42
+        },
+        ndf: {
+          min: 25,
+          max: 36
+        },
+        adf: {
+          min: 15,
+          max: 26
+        }
+      }
+    }]
+  },
+  kambing: {
+    label: "Kambing",
+    icon: "🐐",
+    phases: [{
+      id: "starter",
+      label: "Starter",
+      sub: "0–2 bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 16,
+          max: 18
+        },
+        tdn: {
+          min: 68,
+          max: 74
+        },
+        me: {
+          min: 2.63,
+          max: 2.87
+        },
+        nem: {
+          min: 1.58,
+          max: 1.74
+        },
+        neg: {
+          min: 0.98,
+          max: 1.14
+        },
+        cf: {
+          min: 12,
+          max: 20
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.50,
+          max: 0.65
+        },
+        p: {
+          min: 0.28,
+          max: 0.40
+        },
+        ndf: {
+          min: 25,
+          max: 35
+        },
+        adf: {
+          min: 15,
+          max: 25
+        }
+      }
+    }, {
+      id: "grower",
+      label: "Grower",
+      sub: "2–4 bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 14,
+          max: 16
+        },
+        tdn: {
+          min: 64,
+          max: 70
+        },
+        me: {
+          min: 2.48,
+          max: 2.71
+        },
+        nem: {
+          min: 1.49,
+          max: 1.63
+        },
+        neg: {
+          min: 0.89,
+          max: 1.03
+        },
+        cf: {
+          min: 14,
+          max: 22
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.45,
+          max: 0.60
+        },
+        p: {
+          min: 0.25,
+          max: 0.36
+        },
+        ndf: {
+          min: 27,
+          max: 37
+        },
+        adf: {
+          min: 17,
+          max: 27
+        }
+      }
+    }, {
+      id: "finisher",
+      label: "Finisher",
+      sub: "4+ bln",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 66,
+          max: 72
+        },
+        me: {
+          min: 2.56,
+          max: 2.79
+        },
+        nem: {
+          min: 1.54,
+          max: 1.68
+        },
+        neg: {
+          min: 0.94,
+          max: 1.08
+        },
+        cf: {
+          min: 13,
+          max: 21
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.40,
+          max: 0.55
+        },
+        p: {
+          min: 0.22,
+          max: 0.32
+        },
+        ndf: {
+          min: 25,
+          max: 35
+        },
+        adf: {
+          min: 15,
+          max: 25
+        }
+      }
+    }, {
+      id: "induk",
+      label: "Induk/Bunting",
+      sub: "Reproduksi",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 13,
+          max: 15
+        },
+        tdn: {
+          min: 58,
+          max: 65
+        },
+        me: {
+          min: 2.25,
+          max: 2.52
+        },
+        nem: {
+          min: 1.35,
+          max: 1.52
+        },
+        neg: {
+          min: 0.75,
+          max: 0.92
+        },
+        cf: {
+          min: 15,
+          max: 25
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.45,
+          max: 0.60
+        },
+        p: {
+          min: 0.28,
+          max: 0.38
+        },
+        ndf: {
+          min: 28,
+          max: 40
+        },
+        adf: {
+          min: 18,
+          max: 30
+        }
+      }
+    }]
+  },
+  kambing_perah: {
+    label: "Kambing Perah",
+    icon: "🐐🥛",
+    phases: [{
+      id: "laktasi",
+      label: "Masa Laktasi",
+      sub: "Produksi susu",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 16,
+          max: 18
+        },
+        tdn: {
+          min: 68,
+          max: 75
+        },
+        me: {
+          min: 2.63,
+          max: 2.91
+        },
+        nem: {
+          min: 1.58,
+          max: 1.76
+        },
+        neg: {
+          min: 0.98,
+          max: 1.16
+        },
+        cf: {
+          min: 13,
+          max: 20
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        ca: {
+          min: 0.60,
+          max: 0.75
+        },
+        p: {
+          min: 0.38,
+          max: 0.50
+        },
+        ndf: {
+          min: 25,
+          max: 36
+        },
+        adf: {
+          min: 15,
+          max: 26
+        }
+      }
+    }, {
+      id: "kering",
+      label: "Masa Kering",
+      sub: "Dry period",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 12,
+          max: 14
+        },
+        tdn: {
+          min: 55,
+          max: 62
+        },
+        me: {
+          min: 2.13,
+          max: 2.40
+        },
+        nem: {
+          min: 1.28,
+          max: 1.44
+        },
+        neg: {
+          min: 0.68,
+          max: 0.84
+        },
+        cf: {
+          min: 16,
+          max: 26
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.40,
+          max: 0.55
+        },
+        p: {
+          min: 0.25,
+          max: 0.35
+        },
+        ndf: {
+          min: 30,
+          max: 42
+        },
+        adf: {
+          min: 20,
+          max: 32
+        }
+      }
+    }, {
+      id: "dara",
+      label: "Dara",
+      sub: "Calon induk",
+      active: ["cp", "tdn", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 14,
+          max: 16
+        },
+        tdn: {
+          min: 62,
+          max: 68
+        },
+        me: {
+          min: 2.40,
+          max: 2.63
+        },
+        nem: {
+          min: 1.44,
+          max: 1.58
+        },
+        neg: {
+          min: 0.84,
+          max: 0.98
+        },
+        cf: {
+          min: 14,
+          max: 22
+        },
+        ee: {
+          min: 2,
+          max: 6
+        },
+        ca: {
+          min: 0.50,
+          max: 0.65
+        },
+        p: {
+          min: 0.30,
+          max: 0.42
+        },
+        ndf: {
+          min: 27,
+          max: 38
+        },
+        adf: {
+          min: 17,
+          max: 28
+        }
+      }
+    }]
+  },
+  broiler: {
+    label: "Ayam Broiler",
+    icon: "🐓",
+    phases: [{
+      id: "starter",
+      label: "Starter",
+      sub: "0–14 hari",
+      active: ["cp", "me", "ca", "p", "cf"],
+      reqs: {
+        cp: {
+          min: 23,
+          max: 25
+        },
+        me: {
+          min: 3.10,
+          max: 3.30
+        },
+        ca: {
+          min: 0.90,
+          max: 1.10
+        },
+        p: {
+          min: 0.42,
+          max: 0.52
+        },
+        ee: {
+          min: 4,
+          max: 8
+        },
+        cf: {
+          min: null,
+          max: 5
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }, {
+      id: "grower",
+      label: "Grower",
+      sub: "14–28 hari",
+      active: ["cp", "me", "ca", "p", "cf"],
+      reqs: {
+        cp: {
+          min: 20,
+          max: 22
+        },
+        me: {
+          min: 3.15,
+          max: 3.30
+        },
+        ca: {
+          min: 0.85,
+          max: 1.00
+        },
+        p: {
+          min: 0.38,
+          max: 0.48
+        },
+        ee: {
+          min: 4,
+          max: 8
+        },
+        cf: {
+          min: null,
+          max: 5
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }, {
+      id: "finisher",
+      label: "Finisher",
+      sub: "28–42 hari",
+      active: ["cp", "me", "ca", "p", "cf"],
+      reqs: {
+        cp: {
+          min: 18,
+          max: 20
+        },
+        me: {
+          min: 3.20,
+          max: 3.35
+        },
+        ca: {
+          min: 0.80,
+          max: 0.95
+        },
+        p: {
+          min: 0.35,
+          max: 0.45
+        },
+        ee: {
+          min: 5,
+          max: 9
+        },
+        cf: {
+          min: null,
+          max: 5
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }]
+  },
+  layer: {
+    label: "Ayam Petelur",
+    icon: "🥚",
+    phases: [{
+      id: "starter",
+      label: "Starter",
+      sub: "0–6 mgg",
+      active: ["cp", "me", "ca", "p", "cf"],
+      reqs: {
+        cp: {
+          min: 18,
+          max: 20
+        },
+        me: {
+          min: 2.85,
+          max: 3.00
+        },
+        ca: {
+          min: 0.90,
+          max: 1.05
+        },
+        p: {
+          min: 0.40,
+          max: 0.50
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        cf: {
+          min: null,
+          max: 6
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }, {
+      id: "grower",
+      label: "Grower",
+      sub: "6–12 mgg",
+      active: ["cp", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 15,
+          max: 17
+        },
+        me: {
+          min: 2.85,
+          max: 3.00
+        },
+        ca: {
+          min: 0.80,
+          max: 0.95
+        },
+        p: {
+          min: 0.35,
+          max: 0.45
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        cf: {
+          min: null,
+          max: 7
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }, {
+      id: "prelayer",
+      label: "Pre-Layer",
+      sub: "12–18 mgg",
+      active: ["cp", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 15,
+          max: 17
+        },
+        me: {
+          min: 2.80,
+          max: 3.00
+        },
+        ca: {
+          min: 2.00,
+          max: 2.80
+        },
+        p: {
+          min: 0.35,
+          max: 0.45
+        },
+        ee: {
+          min: 3,
+          max: 7
+        },
+        cf: {
+          min: null,
+          max: 7
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }, {
+      id: "layer",
+      label: "Layer",
+      sub: "18+ mgg",
+      active: ["cp", "me", "ca", "p"],
+      reqs: {
+        cp: {
+          min: 15,
+          max: 17
+        },
+        me: {
+          min: 2.75,
+          max: 2.90
+        },
+        ca: {
+          min: 3.50,
+          max: 4.50
+        },
+        p: {
+          min: 0.30,
+          max: 0.40
+        },
+        ee: {
+          min: 3,
+          max: 8
+        },
+        cf: {
+          min: null,
+          max: 8
+        },
+        tdn: {
+          min: null,
+          max: null
+        },
+        nem: {
+          min: null,
+          max: null
+        },
+        neg: {
+          min: null,
+          max: null
+        },
+        ndf: {
+          min: null,
+          max: null
+        },
+        adf: {
+          min: null,
+          max: null
+        }
+      }
+    }]
+  }
+};
+function buildNutReqs(aId, pId) {
+  const a = ANIMALS[aId];
+  if (!a) return NUT_META.map(n => ({
+    ...n,
+    active: false,
+    min: null,
+    max: null
+  }));
+  const ph = a.phases.find(p => p.id === pId) || a.phases[0];
+  return NUT_META.map(nm => ({
+    ...nm,
+    active: ph.active.includes(nm.key),
+    min: ph.reqs[nm.key]?.min ?? null,
+    max: ph.reqs[nm.key]?.max ?? null
+  }));
+}
+
+// ── FEED LIBRARY ──────────────────────────────────
+const INIT_FEEDS = [{
+  id: 1,
+  name: "Jagung Kuning Giling",
+  code: "JKG",
+  cat: "energy",
+  dm: 88,
+  cp: 8.8,
+  ee: 4.0,
+  cf: 2.2,
+  ash: 1.3,
+  nfe: 83.7,
+  tdn: 86.5,
+  me: 3.35,
+  nem: 1.91,
+  neg: 1.25,
+  ca: 0.02,
+  p: 0.28,
+  ndf: 9.5,
+  adf: 3.5,
+  price: 5250
+}, {
+  id: 2,
+  name: "Dedak Padi",
+  code: "DDP",
+  cat: "energy",
+  dm: 89,
+  cp: 12.8,
+  ee: 14.0,
+  cf: 11.0,
+  ash: 10.3,
+  nfe: 51.9,
+  tdn: 68.0,
+  me: 2.63,
+  nem: 1.40,
+  neg: 0.82,
+  ca: 0.08,
+  p: 1.45,
+  ndf: 38.0,
+  adf: 25.0,
+  price: 2850
+}, {
+  id: 3,
+  name: "Pollard",
+  code: "PLW",
+  cat: "energy",
+  dm: 88,
+  cp: 16.0,
+  ee: 4.2,
+  cf: 9.0,
+  ash: 5.0,
+  nfe: 65.8,
+  tdn: 72.5,
+  me: 2.81,
+  nem: 1.55,
+  neg: 0.95,
+  ca: 0.12,
+  p: 0.90,
+  ndf: 35.0,
+  adf: 14.0,
+  price: 3850
+}, {
+  id: 4,
+  name: "Onggok Kering",
+  code: "OGK",
+  cat: "energy",
+  dm: 85,
+  cp: 2.0,
+  ee: 0.8,
+  cf: 10.0,
+  ash: 3.0,
+  nfe: 84.2,
+  tdn: 74.0,
+  me: 2.87,
+  nem: 1.60,
+  neg: 1.00,
+  ca: 0.20,
+  p: 0.05,
+  ndf: 16.0,
+  adf: 9.0,
+  price: 2150
+}, {
+  id: 5,
+  name: "Gaplek",
+  code: "GPK",
+  cat: "energy",
+  dm: 87,
+  cp: 2.5,
+  ee: 0.7,
+  cf: 4.0,
+  ash: 2.8,
+  nfe: 90.0,
+  tdn: 76.0,
+  me: 2.95,
+  nem: 1.66,
+  neg: 1.06,
+  ca: 0.15,
+  p: 0.05,
+  ndf: 12.0,
+  adf: 6.0,
+  price: 2400
+}, {
+  id: 6,
+  name: "Molases Tebu",
+  code: "MOL",
+  cat: "energy",
+  dm: 75,
+  cp: 4.0,
+  ee: 0.1,
+  cf: 0.0,
+  ash: 9.5,
+  nfe: 86.4,
+  tdn: 77.0,
+  me: 2.99,
+  nem: 1.69,
+  neg: 1.09,
+  ca: 0.74,
+  p: 0.08,
+  ndf: 0.0,
+  adf: 0.0,
+  price: 1900
+}, {
+  id: 7,
+  name: "Ampas Singkong Segar",
+  code: "ASS",
+  cat: "energy",
+  dm: 22,
+  cp: 2.0,
+  ee: 0.4,
+  cf: 10.5,
+  ash: 2.5,
+  nfe: 84.6,
+  tdn: 70.0,
+  me: 2.71,
+  nem: 1.47,
+  neg: 0.88,
+  ca: 0.12,
+  p: 0.04,
+  ndf: 0.0,
+  adf: 0.0,
+  price: 450
+}, {
+  id: 8,
+  name: "Bungkil Kedelai 44",
+  code: "BKK",
+  cat: "protein",
+  dm: 89,
+  cp: 46.0,
+  ee: 1.8,
+  cf: 6.5,
+  ash: 6.8,
+  nfe: 38.9,
+  tdn: 78.0,
+  me: 3.02,
+  nem: 1.72,
+  neg: 1.12,
+  ca: 0.28,
+  p: 0.65,
+  ndf: 15.0,
+  adf: 9.0,
+  price: 10000
+}, {
+  id: 9,
+  name: "Bungkil Kelapa Sawit",
+  code: "BKS",
+  cat: "protein",
+  dm: 91,
+  cp: 15.3,
+  ee: 8.3,
+  cf: 17.5,
+  ash: 4.0,
+  nfe: 54.9,
+  tdn: 64.0,
+  me: 2.48,
+  nem: 1.27,
+  neg: 0.70,
+  ca: 0.24,
+  p: 0.55,
+  ndf: 62.0,
+  adf: 37.0,
+  price: 3150
+}, {
+  id: 10,
+  name: "Bungkil Kelapa",
+  code: "BKL",
+  cat: "protein",
+  dm: 91,
+  cp: 21.0,
+  ee: 9.0,
+  cf: 13.0,
+  ash: 6.5,
+  nfe: 50.5,
+  tdn: 71.0,
+  me: 2.75,
+  nem: 1.50,
+  neg: 0.91,
+  ca: 0.18,
+  p: 0.55,
+  ndf: 50.0,
+  adf: 28.0,
+  price: 3650
+}, {
+  id: 11,
+  name: "Ampas Tahu Segar",
+  code: "ATS",
+  cat: "protein",
+  dm: 11,
+  cp: 24.0,
+  ee: 9.8,
+  cf: 20.0,
+  ash: 4.5,
+  nfe: 41.7,
+  tdn: 67.5,
+  me: 2.62,
+  nem: 1.40,
+  neg: 0.82,
+  ca: 0.20,
+  p: 0.30,
+  ndf: 0.0,
+  adf: 0.0,
+  price: 700
+}, {
+  id: 12,
+  name: "Ampas Tahu Kering",
+  code: "ATK",
+  cat: "protein",
+  dm: 86,
+  cp: 26.0,
+  ee: 9.8,
+  cf: 20.0,
+  ash: 5.0,
+  nfe: 39.2,
+  tdn: 67.5,
+  me: 2.62,
+  nem: 1.40,
+  neg: 0.82,
+  ca: 0.20,
+  p: 0.30,
+  ndf: 0.0,
+  adf: 0.0,
+  price: 3000
+}, {
+  id: 13,
+  name: "Bungkil Kacang Tanah",
+  code: "BKT",
+  cat: "protein",
+  dm: 91,
+  cp: 46.0,
+  ee: 6.0,
+  cf: 11.5,
+  ash: 6.0,
+  nfe: 30.5,
+  tdn: 73.0,
+  me: 2.83,
+  nem: 1.56,
+  neg: 0.97,
+  ca: 0.16,
+  p: 0.57,
+  ndf: 20.0,
+  adf: 12.0,
+  price: 7250
+}, {
+  id: 14,
+  name: "Tepung Ikan 60%",
+  code: "TIK",
+  cat: "protein",
+  dm: 92,
+  cp: 61.5,
+  ee: 9.0,
+  cf: 0.8,
+  ash: 20.0,
+  nfe: 8.7,
+  tdn: 75.0,
+  me: 2.91,
+  nem: 1.63,
+  neg: 1.03,
+  ca: 4.50,
+  p: 2.80,
+  ndf: 0.0,
+  adf: 0.0,
+  price: 15000
+}, {
+  id: 15,
+  name: "Rumput Gajah Segar",
+  code: "RGS",
+  cat: "roughage",
+  dm: 16,
+  cp: 9.5,
+  ee: 2.0,
+  cf: 30.0,
+  ash: 11.0,
+  nfe: 47.5,
+  tdn: 55.0,
+  me: 2.13,
+  nem: 1.02,
+  neg: 0.51,
+  ca: 0.35,
+  p: 0.28,
+  ndf: 65.0,
+  adf: 38.0,
+  price: 300
+}, {
+  id: 16,
+  name: "Jerami Padi Kering",
+  code: "JPK",
+  cat: "roughage",
+  dm: 88,
+  cp: 3.8,
+  ee: 1.3,
+  cf: 33.0,
+  ash: 16.0,
+  nfe: 45.9,
+  tdn: 43.0,
+  me: 1.67,
+  nem: 0.72,
+  neg: 0.29,
+  ca: 0.18,
+  p: 0.08,
+  ndf: 70.0,
+  adf: 46.0,
+  price: 800
+}, {
+  id: 17,
+  name: "Silase Jagung",
+  code: "SJG",
+  cat: "roughage",
+  dm: 32,
+  cp: 7.8,
+  ee: 3.0,
+  cf: 24.0,
+  ash: 5.3,
+  nfe: 59.9,
+  tdn: 65.0,
+  me: 2.52,
+  nem: 1.30,
+  neg: 0.74,
+  ca: 0.25,
+  p: 0.22,
+  ndf: 50.0,
+  adf: 30.0,
+  price: 950
+}, {
+  id: 18,
+  name: "Hay Rumput",
+  code: "HAY",
+  cat: "roughage",
+  dm: 87,
+  cp: 8.8,
+  ee: 2.3,
+  cf: 32.0,
+  ash: 9.0,
+  nfe: 47.9,
+  tdn: 55.0,
+  me: 2.13,
+  nem: 1.02,
+  neg: 0.51,
+  ca: 0.40,
+  p: 0.22,
+  ndf: 62.0,
+  adf: 36.0,
+  price: 2150
+}, {
+  id: 19,
+  name: "Bagas Tebu Kering",
+  code: "BTK",
+  cat: "roughage",
+  dm: 90,
+  cp: 1.8,
+  ee: 0.8,
+  cf: 45.0,
+  ash: 3.0,
+  nfe: 49.4,
+  tdn: 45.0,
+  me: 1.74,
+  nem: 0.77,
+  neg: 0.33,
+  ca: 0.10,
+  p: 0.04,
+  ndf: 80.0,
+  adf: 52.0,
+  price: 500
+}, {
+  id: 20,
+  name: "Pucuk Tebu Segar",
+  code: "PTS",
+  cat: "roughage",
+  dm: 22,
+  cp: 7.5,
+  ee: 1.8,
+  cf: 31.0,
+  ash: 8.0,
+  nfe: 51.7,
+  tdn: 53.0,
+  me: 2.05,
+  nem: 0.96,
+  neg: 0.46,
+  ca: 0.30,
+  p: 0.18,
+  ndf: 68.0,
+  adf: 42.0,
+  price: 200
+}, {
+  id: 21,
+  name: "Urea Feed Grade",
+  code: "URE",
+  cat: "additive",
+  dm: 99,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 0,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 0,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 8000
+}, {
+  id: 22,
+  name: "CaCO3 Kapur",
+  code: "CAC",
+  cat: "additive",
+  dm: 100,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 100,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 39,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 1050
+}, {
+  id: 23,
+  name: "Dicalcium Phosphate",
+  code: "DCP",
+  cat: "additive",
+  dm: 99,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 99,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 23,
+  p: 18.5,
+  ndf: 0,
+  adf: 0,
+  price: 6750
+}, {
+  id: 24,
+  name: "Garam NaCl",
+  code: "GRM",
+  cat: "additive",
+  dm: 99,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 99,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 0,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 2000
+}, {
+  id: 25,
+  name: "Premix Mineral-Vit",
+  code: "PMX",
+  cat: "additive",
+  dm: 99,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 99,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 0,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 12500
+}, {
+  id: 26,
+  name: "Sodium Bicarbonat",
+  code: "SBC",
+  cat: "additive",
+  dm: 99,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 99,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 0,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 10500
+}];
+const DEF_SEL = new Set([1, 2, 3, 6, 8, 9, 16, 22, 23, 24, 25]);
+const DEF_BOUNDS = {
+  1: {
+    min: 0,
+    max: 50
+  },
+  2: {
+    min: 0,
+    max: 25
+  },
+  3: {
+    min: 0,
+    max: 30
+  },
+  6: {
+    min: 0,
+    max: 10
+  },
+  8: {
+    min: 0,
+    max: 25
+  },
+  9: {
+    min: 0,
+    max: 20
+  },
+  16: {
+    min: 0,
+    max: 40
+  },
+  22: {
+    min: 0,
+    max: 1.5
+  },
+  23: {
+    min: 0,
+    max: 1
+  },
+  24: {
+    min: 0.3,
+    max: 0.8
+  },
+  25: {
+    min: 0.2,
+    max: 0.5
+  }
+};
+const BLANK = {
+  id: null,
+  name: "",
+  code: "",
+  cat: "energy",
+  dm: 88,
+  cp: 0,
+  ee: 0,
+  cf: 0,
+  ash: 0,
+  nfe: 0,
+  tdn: 0,
+  me: 0,
+  nem: 0,
+  neg: 0,
+  ca: 0,
+  p: 0,
+  ndf: 0,
+  adf: 0,
+  price: 0
+};
+
+// ── PDF PRINT ──────────────────────────────────────
+function printPDF(result, nutReqs, animalId, phaseId, dmBase) {
+  const animal = ANIMALS[animalId] || {
+    label: "",
+    icon: "",
+    phases: []
+  };
+  const phase = animal.phases.find(p => p.id === phaseId) || animal.phases[0];
+  const date = new Date().toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric"
+  });
+  let rows = "",
+    nutRows = "";
+  for (const ing of result.inclusions) {
+    const pct = dmBase ? ing.pctDM : ing.pctAF;
+    rows += `<tr><td><b>${ing.name}</b></td><td>${CAT[ing.cat].label}</td><td style="color:#16a34a;font-weight:700">${pct.toFixed(2)}%</td><td>Rp ${ing.costContrib.toLocaleString("id", {
+      maximumFractionDigits: 0
+    })}</td></tr>`;
+  }
+  for (const nr of nutReqs) {
+    if (!nr.active || nr.min == null && nr.max == null) continue;
+    const val = result.nutLvls[nr.key] || 0;
+    const ok = !(nr.min != null && val < nr.min - 0.001) && !(nr.max != null && val > nr.max + 0.001);
+    const low = nr.min != null && val < nr.min - 0.001;
+    const sc = ok ? "#16a34a" : "#dc2626";
+    nutRows += `<tr><td>${nr.label}</td><td><b>${val.toFixed(2)}</b></td><td>${nr.unit}</td><td>${nr.min ?? "-"}</td><td>${nr.max ?? "-"}</td><td style="color:${sc};font-weight:700">${ok ? "✓ OK" : low ? "↓ LOW" : "↑ HIGH"}</td></tr>`;
+  }
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Smart Feed - Hasil Formulasi</title>
+  <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:12px;color:#1a1a1a;padding:28px}
+  .hdr{text-align:center;margin-bottom:20px;padding-bottom:14px;border-bottom:3px solid #16a34a}
+  .title{font-size:22px;font-weight:800;color:#16a34a}.sub{font-size:11px;color:#666;margin-top:3px}
+  .meta{display:flex;gap:16px;margin:0 0 16px;background:#f8fafc;padding:12px;border-radius:8px}
+  .ml{font-size:10px;color:#666;font-weight:700;text-transform:uppercase;margin-bottom:2px}.mv{font-size:13px;font-weight:700}
+  .cost{background:#16a34a;color:#fff;padding:14px 18px;border-radius:10px;display:flex;justify-content:space-between;margin-bottom:18px}
+  .ca{font-size:22px;font-weight:800}.cl{font-size:10px;opacity:.8;margin-bottom:2px}
+  .st{font-size:11px;font-weight:700;color:#64748b;letter-spacing:.5px;text-transform:uppercase;margin:14px 0 7px}
+  table{width:100%;border-collapse:collapse}th{background:#f1f5f9;padding:7px 10px;text-align:left;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase}
+  td{padding:7px 10px;border-bottom:1px solid #f1f5f9;font-size:12px}
+  .ft{text-align:center;font-size:9px;color:#999;margin-top:22px;padding-top:10px;border-top:1px solid #e2e8f0}</style></head><body>
+  <div class="hdr"><div class="title">🌿 Smart Feed by Fajar Afandi</div><div class="sub">Feed Formulation Report &middot; ${date}</div></div>
+  <div class="meta">
+    <div><div class="ml">Jenis Ternak</div><div class="mv">${animal.icon} ${animal.label}</div></div>
+    <div><div class="ml">Fase</div><div class="mv">${phase ? phase.label + " (" + phase.sub + ")" : "-"}</div></div>
+    <div><div class="ml">Basis</div><div class="mv">${dmBase ? "Bahan Kering (BK)" : "As-Fed (Segar)"}</div></div>
+  </div>
+  <div class="cost">
+    <div><div class="cl">Biaya ransum / kg BK</div><div class="ca">Rp ${result.costDM.toLocaleString("id", {
+    maximumFractionDigits: 0
+  })}</div></div>
+    <div style="text-align:right"><div class="cl">Per ton BK</div><div style="font-size:16px;font-weight:800">Rp ${(result.costDM * 1000).toLocaleString("id", {
+    maximumFractionDigits: 0
+  })}</div></div>
+  </div>
+  <div class="st">Komposisi Ransum (${dmBase ? "% BK" : "% As-Fed"})</div>
+  <table><thead><tr><th>Bahan Pakan</th><th>Kategori</th><th>Inklusi</th><th>Biaya Kontribusi</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="st">Status Nutrisi (basis BK)</div>
+  <table><thead><tr><th>Nutrien</th><th>Nilai</th><th>Satuan</th><th>Min</th><th>Max</th><th>Status</th></tr></thead><tbody>${nutRows}</tbody></table>
+  <div class="ft">Dihasilkan oleh Smart Feed by Fajar Afandi &middot; Referensi: NRC 2007&ndash;2016 &middot; ${date}</div>
+  </body></html>`;
+  const w = window.open(URL.createObjectURL(new Blob([html], {
+    type: "text/html"
+  })), "_blank");
+  if (w) setTimeout(() => {
+    w.print();
+  }, 900);
+}
+// ══════════════════════════════════════════════════════════
+// SMART SUGGESTION ENGINE
+// ══════════════════════════════════════════════════════════
+function generateSmartSuggestions(ings, inclBounds, nutCons, reasons, comparisons, feedLib, animalId, phaseId) {
+  var sugg = [];
+  var selIds = new Set(ings.map(function(g){ return g.id; }));
+  var isUnggas = animalId === 'broiler' || animalId === 'layer';
+  var animal = ANIMALS[animalId] || {};
+  var phase = (animal.phases||[]).find(function(p){ return p.id === phaseId; }) || (animal.phases||[])[0];
+
+  // Helper: format number
+  function f(v, d){ return (v||0).toFixed(d!=null?d:1); }
+
+  // Helper: parse target string → {min, max}
+  function parseTarget(tgt) {
+    if (!tgt) return {min:null,max:null};
+    if (tgt.includes('–')) {
+      var p = tgt.split('–');
+      return {min:parseFloat(p[0]), max:parseFloat(p[1])};
+    }
+    if (tgt.startsWith('≥')) return {min:parseFloat(tgt.slice(1)), max:null};
+    if (tgt.startsWith('≤')) return {min:null, max:parseFloat(tgt.slice(1))};
+    return {min:null,max:null};
+  }
+
+  // Helper: get key from label
+  function keyFromLabel(label) {
+    var map = {
+      'Protein Kasar (CP)':'cp','Protein Kasar':'cp',
+      'Lemak Kasar (EE)':'ee','Lemak Kasar':'ee',
+      'Serat Kasar (CF)':'cf','Serat Kasar':'cf',
+      'TDN':'tdn','ME':'me','NEm':'nem','NEg':'neg',
+      'Kalsium (Ca)':'ca','Kalsium':'ca',
+      'Fosfor (P)':'p','Fosfor':'p',
+      'NDF':'ndf','ADF':'adf'
+    };
+    return map[label] || null;
+  }
+
+  var failComps = comparisons.filter(function(c){ return c.status==='fail'; });
+  var warnComps = comparisons.filter(function(c){ return c.status==='warn'; });
+
+  // ── Per-nutrient smart suggestions ────────────────────────────────────────
+  failComps.forEach(function(comp) {
+    var key = keyFromLabel(comp.label);
+    if (!key) return;
+    var tgt = parseTarget(comp.target);
+    var possNum = parseFloat(comp.possible);
+    var isTooLow  = tgt.min != null && possNum < tgt.min;
+    var isTooHigh = tgt.max != null && possNum > tgt.max;
+
+    if (isTooLow) {
+      var gap = (tgt.min - possNum).toFixed(1);
+
+      // 1. Find unselected ingredients with high value for this key
+      var unsel = (feedLib||ings).filter(function(f){ return !selIds.has(f.id) && (f[key]||0) > 0; })
+        .sort(function(a,b){ return (b[key]||0)-(a[key]||0); }).slice(0,3);
+
+      // 2. Find selected ingredients with this key that have tight max bound
+      var selHigh = ings.filter(function(g){ return (g[key]||0) > 0; })
+        .sort(function(a,b){ return (b[key]||0)-(a[key]||0); });
+
+      if (key==='cp') {
+        if (unsel.length > 0) {
+          var names = unsel.slice(0,2).map(function(u){ return u.name+' (CP '+f(u.cp)+'%)'; }).join(' atau ');
+          sugg.push('CP kurang '+gap+'%: tambahkan '+names+' ke dalam Library dan aktifkan di tab Formula.');
+        }
+        if (selHigh.length > 0 && (inclBounds[selHigh[0].id]||{max:100}).max < 35) {
+          var top = selHigh[0];
+          var curMax = (inclBounds[top.id]||{max:20}).max;
+          sugg.push('Atau naikkan batas maksimum "'+top.name+'" dari '+curMax+'% ke '+(Math.min(60,curMax+15))+'% di tab Formula — CP-nya '+f(top.cp)+'%.');
+        }
+      } else if (key==='tdn'||key==='me'||key==='nem'||key==='neg') {
+        var energyLbl = key==='tdn'?'TDN':'ME';
+        if (unsel.length > 0) {
+          var eTop = unsel[0];
+          sugg.push(energyLbl+' kurang '+gap+(key==='tdn'?'%':' Mcal/kg')+': tambahkan "'+eTop.name+'" ('+energyLbl+' '+f(eTop[key])+') ke formulasi. Jagung, gaplek, atau molases adalah sumber energi paling efisien.');
+        }
+        var selE = ings.filter(function(g){ return (g.tdn||0)>70; }).sort(function(a,b){ return (b.tdn||0)-(a.tdn||0); });
+        if (selE.length>0 && (inclBounds[selE[0].id]||{max:100}).max < 50) {
+          sugg.push('Naikkan batas maksimum "'+selE[0].name+'" dari '+(inclBounds[selE[0].id]||{max:0}).max+'% ke '+(Math.min(70,(inclBounds[selE[0].id]||{max:0}).max+15))+'% untuk memberi ruang optimizer meningkatkan energi ransum.');
+        }
+      } else if (key==='ca') {
+        var hasCaCO3 = ings.find(function(g){ return g.id===22; });
+        var hasDCP   = ings.find(function(g){ return g.id===23; });
+        if (!hasCaCO3 && !hasDCP) {
+          sugg.push('Kalsium kurang '+gap+'%: tambahkan CaCO3/Kapur (Ca 39%) ke Library dan aktifkan. Untuk sapi, dosis 0.5–1.5% ransum biasanya cukup.');
+        } else {
+          var mineral = hasCaCO3||hasDCP;
+          var mMax = (inclBounds[mineral.id]||{max:1}).max;
+          sugg.push('Kalsium kurang '+gap+'%: naikkan batas max "'+mineral.name+'" dari '+mMax+'% ke '+(Math.min(3,mMax+1))+' % di tab Formula.');
+        }
+      } else if (key==='p') {
+        var hasDCP2 = ings.find(function(g){ return g.id===23; });
+        if (!hasDCP2) {
+          sugg.push('Fosfor kurang '+gap+'%: tambahkan Dicalcium Phosphate/DCP (P 18.5%, Ca 23%) ke formulasi. DCP sekaligus membantu mencukupi kalsium.');
+        } else {
+          var dMax = (inclBounds[23]||{max:1}).max;
+          sugg.push('Fosfor kurang '+gap+'%: naikkan batas max DCP dari '+dMax+'% ke '+(Math.min(2,dMax+0.5))+'% di tab Formula.');
+        }
+      } else if (key==='cf'||key==='ndf'||key==='adf') {
+        var roughages = ings.filter(function(g){ return g.cat==='roughage'; });
+        var unselR    = (feedLib||[]).filter(function(f){ return !selIds.has(f.id)&&f.cat==='roughage'; }).sort(function(a,b){ return (b[key]||0)-(a[key]||0); });
+        if (roughages.length===0) {
+          var rName = unselR.length>0 ? '"'+unselR[0].name+'" ('+comp.label+' '+f(unselR[0][key]||0)+'%)' : 'hijauan berserat tinggi';
+          sugg.push('Tidak ada sumber hijauan/serat: tambahkan '+rName+'. Serat minimal wajib untuk menjaga motilitas rumen dan mencegah acidosis pada sapi.');
+        } else {
+          var topR = roughages.sort(function(a,b){ return (b[key]||0)-(a[key]||0); })[0];
+          var rMax = (inclBounds[topR.id]||{max:20}).max;
+          sugg.push(comp.label+' kurang '+gap+'%: naikkan batas max "'+topR.name+'" dari '+rMax+'% ke '+(Math.min(60,rMax+15))+'% — nilai '+comp.label+'-nya '+f(topR[key]||0)+'%.');
+        }
+      } else if (key==='ee') {
+        sugg.push(comp.label+' kurang: tambahkan Dedak Padi (EE 14%) atau minyak nabati. Untuk unggas, lemak pakan meningkatkan densitas energi secara efisien.');
+      }
+    }
+
+    if (isTooHigh) {
+      var gapH = (possNum - tgt.max).toFixed(1);
+
+      // Find selected ingredients that contribute most to this key (by min inclusion)
+      var selContrib = ings.filter(function(g){ return (g[key]||0) > 0; })
+        .map(function(g){ return Object.assign({}, g, {
+          minContrib: (g[key]||0)*(inclBounds[g.id]||{min:0}).min/100,
+          curMin: (inclBounds[g.id]||{min:0}).min,
+          curMax: (inclBounds[g.id]||{max:100}).max
+        }); })
+        .sort(function(a,b){ return (b[key]||0)-(a[key]||0); });
+
+      // Find lower-value alternatives in feedLib
+      var altIngr = (feedLib||[]).filter(function(f){
+        return !selIds.has(f.id) && (f[key]||0) < tgt.max && f.cat === (selContrib[0]||{cat:''}).cat;
+      }).sort(function(a,b){ return (a[key]||0)-(b[key]||0); });
+
+      if (key==='cp') {
+        if (selContrib.length>0) {
+          var topCP = selContrib[0];
+          if (topCP.curMin > 0) {
+            sugg.push('CP terlalu tinggi +'+gapH+'%: kurangi batas minimum "'+topCP.name+'" dari '+topCP.curMin+'% ke '+(Math.max(0,topCP.curMin-5))+'% di tab Formula. CP-nya '+f(topCP.cp)+'% — menyumbang terbesar ke protein total.');
+          } else if (topCP.curMax > 20) {
+            sugg.push('CP terlalu tinggi +'+gapH+'%: turunkan batas maksimum "'+topCP.name+'" dari '+topCP.curMax+'% ke '+(Math.max(5,topCP.curMax-10))+'% agar optimizer bisa menekan protein.');
+          }
+          if (altIngr.length>0) {
+            sugg.push('Pertimbangkan ganti sebagian "'+topCP.name+'" (CP '+f(topCP.cp)+'%) dengan "'+altIngr[0].name+'" (CP '+f(altIngr[0].cp)+'%) yang lebih rendah proteinnya — sesuai untuk fase '+((phase&&phase.label)||'ini')+'.');
+          }
+        }
+      } else if (key==='ca') {
+        var topCa = selContrib[0];
+        if (topCa) {
+          sugg.push('Kalsium terlalu tinggi +'+gapH+'%: kurangi batas minimum "'+topCa.name+'" dari '+topCa.curMin+'% ke '+(Math.max(0,topCa.curMin-0.3)).toFixed(1)+'%. Kelebihan Ca mengganggu absorpsi fosfor, mangan, dan zinc.');
+        }
+      } else if (key==='p') {
+        var topP = selContrib[0];
+        if (topP) {
+          sugg.push('Fosfor terlalu tinggi +'+gapH+'%: kurangi batas minimum "'+topP.name+'" dari '+topP.curMin+'% ke '+(Math.max(0,topP.curMin-0.2)).toFixed(1)+'%. Kelebihan fosfor meningkatkan risiko urolitiasis dan ganggu keseimbangan mineral.');
+        }
+      } else if (key==='cf'||key==='ndf') {
+        var topCF = selContrib[0];
+        if (topCF) {
+          sugg.push(comp.label+' terlalu tinggi +'+gapH+'%: kurangi batas maksimum "'+topCF.name+'" dari '+topCF.curMax+'% ke '+(Math.max(5,topCF.curMax-10))+'%. Serat berlebih menurunkan densitas nutrisi dan konsumsi pakan total.');
+        }
+      } else if (key==='ee') {
+        var topEE = selContrib[0];
+        if (topEE) {
+          sugg.push('Lemak terlalu tinggi +'+gapH+'%: turunkan batas max "'+topEE.name+'" (EE '+f(topEE.ee)+'%) dari '+topEE.curMax+'% ke '+(Math.max(5,topEE.curMax-10))+'%. Lemak >7% BK bisa menekan konsumsi dan mengganggu fermentasi rumen.');
+        }
+      } else if (key==='tdn'||key==='me') {
+        sugg.push(comp.label+' terlalu tinggi: naikkan proporsi hijauan berserat untuk menekan densitas energi, atau turunkan batas maksimum bahan berenergi tinggi seperti jagung.');
+      }
+    }
+  });
+
+  // ── Warn-level: fine-tuning tips ──────────────────────────────────────────
+  warnComps.forEach(function(comp) {
+    var key = keyFromLabel(comp.label);
+    if (!key) return;
+    var tgt = parseTarget(comp.target);
+    var tipis = comp.tipis || '';
+
+    if (tipis === 'Tipis Bawah') {
+      if (key==='tdn'||key==='me') {
+        sugg.push(comp.label+' mendekati batas bawah: pertimbangkan menambah sedikit jagung atau molases (1–3%) untuk ruang yang lebih aman di atas minimum target.');
+      } else if (key==='cp') {
+        sugg.push('Protein mendekati batas bawah: pastikan batas maksimum sumber protein tidak terlalu terbatas agar optimizer punya ruang mencapai target minimum dengan tepat.');
+      }
+    } else if (tipis === 'Tipis Atas') {
+      if (key==='cp') {
+        sugg.push('Protein mendekati batas atas: kurangi batas minimum bahan berprotein tinggi 1–2% untuk memberi ruang optimizer agar protein tidak mudah melampaui batas maksimum.');
+      } else if (key==='cf'||key==='ndf') {
+        sugg.push('Serat mendekati batas maksimum: jika konsumsi pakan turun, pertimbangkan mengurangi porsi hijauan kasar dan ganti dengan silase yang lebih mudah dicerna.');
+      } else if (key==='ca') {
+        sugg.push('Kalsium mendekati batas atas: monitor keseimbangan Ca:P — pastikan rasio tetap 1.5–2:1 untuk absorpsi optimal.');
+      }
+    }
+  });
+
+  // ── Structural checks ─────────────────────────────────────────────────────
+  var hasProtein  = ings.some(function(g){ return g.cat==='protein'; });
+  var hasEnergy   = ings.some(function(g){ return g.cat==='energy'; });
+  var hasRoughage = ings.some(function(g){ return g.cat==='roughage'; });
+  var hasMineral  = ings.some(function(g){ return g.cat==='additive'; });
+
+  if (!isUnggas) {
+    if (!hasRoughage && failComps.length===0) {
+      sugg.push('Tidak ada sumber hijauan/roughage: untuk ruminan, hijauan wajib untuk menjaga pH rumen, motilitas saluran cerna, dan mencegah bloat. Tambahkan minimal 15–20% jerami atau silase.');
+    }
+    if (!hasMineral) {
+      sugg.push('Tidak ada bahan mineral/aditif: pastikan ada CaCO3, DCP, garam NaCl, dan premix untuk memenuhi kebutuhan mineral mikro dan vitamin yang tidak bisa dipenuhi dari bahan utama.');
+    }
+  } else {
+    if (!hasEnergy) {
+      sugg.push('Tidak ada sumber energi: untuk unggas, jagung kuning giling adalah basis ransum utama (40–65% ransum). Tambahkan ke Library dan aktifkan.');
+    }
+    if (!hasProtein) {
+      sugg.push('Tidak ada sumber protein: untuk unggas, bungkil kedelai 44% adalah protein standar utama (15–30% ransum).');
+    }
+  }
+
+  // ── Ca:P ratio check ──────────────────────────────────────────────────────
+  var caNC = nutCons.find(function(n){ return n.key==='ca'&&n.active; });
+  var pNC  = nutCons.find(function(n){ return n.key==='p'&&n.active; });
+  if (caNC && pNC && caNC.min && pNC.max) {
+    var caP = caNC.min / pNC.max;
+    if (caP < 1.5) {
+      sugg.push('Rasio Ca:P terlalu rendah ('+caP.toFixed(1)+':1, ideal 1.5–2:1): naikkan target minimum Ca atau turunkan target maksimum P agar absorpsi kalsium dan fosfor optimal dan tidak saling menghambat.');
+    } else if (caP > 2.5) {
+      sugg.push('Rasio Ca:P terlalu tinggi ('+caP.toFixed(1)+':1, ideal 1.5–2:1): kelebihan Ca bisa menghambat absorpsi P, Mg, dan Zn. Pertimbangkan menurunkan target kalsium.');
+    }
+  }
+
+  // ── Inclusion total check ─────────────────────────────────────────────────
+  var totalMin = ings.reduce(function(s,g){ return s+((inclBounds[g.id]||{min:0}).min||0); }, 0);
+  var totalMax = ings.reduce(function(s,g){ return s+((inclBounds[g.id]||{max:100}).max||100); }, 0);
+  if (totalMin > 95) {
+    sugg.push('Total minimum inklusi '+totalMin.toFixed(1)+'% — terlalu tinggi, optimizer hampir tidak punya ruang bergerak. Kurangi batas minimum beberapa bahan di tab Formula sehingga total ≤ 85%.');
+  }
+  if (totalMax < 105) {
+    sugg.push('Total maksimum inklusi hanya '+totalMax.toFixed(1)+'% — terlalu rendah. Naikkan batas maksimum beberapa bahan agar total max ≥ 120% sehingga optimizer bisa memilih kombinasi optimal.');
+  }
+
+  // ── Phase-specific tips ───────────────────────────────────────────────────
+  if (animalId==='sapi_potong') {
+    if (phaseId==='finisher') {
+      sugg.push('Tips Finisher Sapi Potong: tingkatkan proporsi energi (jagung ≥40%) dan kurangi hijauan kasar agar pertumbuhan cepat dan konversi pakan efisien. Buffer rumen (Sodium Bicarbonat 0.5–1%) direkomendasikan untuk ransum berenergi tinggi.');
+    } else if (phaseId==='starter') {
+      sugg.push('Tips Starter Sapi Potong: protein lebih tinggi (14–16%) mendukung perkembangan otot awal. Pastikan serat tidak berlebihan agar rumen muda tidak terbebani — silase jagung lebih baik dari jerami kering untuk fase ini.');
+    }
+  }
+
+  // Deduplicate
+  var seen = new Set();
+  return sugg.filter(function(s){ if(seen.has(s))return false; seen.add(s);return true; }).slice(0,8);
+}
+
+
+function analyzeInfeasibility(ings, inclBounds, nutCons, feedLib, animalId, phaseId) {
+  const reasons = [],
+    comparisons = [],
+    suggestions = [];
+  if (!ings || ings.length < 2) {
+    return {
+      reasons: [{
+        level: "berat",
+        msg: "Pilih minimal 2 bahan pakan untuk menjalankan formulasi."
+      }],
+      comparisons: [],
+      suggestions: ["Buka tab Formula dan centang minimal 2 bahan pakan."]
+    };
+  }
+  const lb = ings.map(g => inclBounds[g.id]?.min || 0);
+  const ub = ings.map(g => inclBounds[g.id]?.max || 100);
+  const totalMin = lb.reduce((s, v) => s + v, 0);
+  const totalMax = ub.reduce((s, v) => s + v, 0);
+
+  // --- Feasibility of inclusion sum ---
+  if (totalMin > 100) {
+    reasons.push({
+      level: "berat",
+      msg: `Total minimum inklusi ${totalMin.toFixed(1)}% melebihi 100%. Ransum tidak mungkin terpenuhi.`
+    });
+    suggestions.push(`Kurangi batas minimum beberapa bahan. Total saat ini ${totalMin.toFixed(1)}%, harus ≤ 100%.`);
+  }
+  if (totalMax < 100) {
+    reasons.push({
+      level: "berat",
+      msg: `Total maksimum inklusi hanya ${totalMax.toFixed(1)}%. Ransum tidak bisa mencapai 100%.`
+    });
+    suggestions.push(`Naikkan batas maksimum beberapa bahan agar total max ≥ 100% (saat ini ${totalMax.toFixed(1)}%).`);
+  }
+
+  // --- Nutrient feasibility ---
+  const remCap = Math.max(0, 100 - totalMin);
+  const activeNuts = nutCons.filter(nc => nc.active && (nc.min != null || nc.max != null));
+  for (const nc of activeNuts) {
+    const key = nc.key;
+    // Baseline from lb
+    let baseNut = 0;
+    for (let i = 0; i < ings.length; i++) baseNut += (ings[i][key] || 0) * lb[i] / 100;
+
+    // Max achievable: fill remCap with highest-value ingredient
+    const sortedHigh = ings.slice().sort((a, b) => (b[key] || 0) - (a[key] || 0));
+    let maxNut = baseNut;
+    let rem = remCap;
+    for (const g of sortedHigh) {
+      const i = ings.indexOf(g);
+      const room = Math.min(rem, ub[i] - lb[i]);
+      if (room > 0) {
+        maxNut += (g[key] || 0) * room / 100;
+        rem -= room;
+      }
+      if (rem <= 0) break;
+    }
+
+    // Min achievable: fill remCap with lowest-value ingredient
+    const sortedLow = ings.slice().sort((a, b) => (a[key] || 0) - (b[key] || 0));
+    let minNut = baseNut;
+    rem = remCap;
+    for (const g of sortedLow) {
+      const i = ings.indexOf(g);
+      const room = Math.min(rem, ub[i] - lb[i]);
+      if (room > 0) {
+        minNut += (g[key] || 0) * room / 100;
+        rem -= room;
+      }
+      if (rem <= 0) break;
+    }
+    const label = nc.label;
+    const unitShort = nc.unit.includes('Mcal') ? 'Mcal/kg' : '%';
+    const fmt = v => v.toFixed(unitShort === '%' ? 1 : 2);
+    if (nc.min != null && maxNut < nc.min - 0.01) {
+      const gap = nc.min - maxNut;
+      const sev = gap > 5 ? "berat" : gap > 2 ? "sedang" : "ringan";
+      reasons.push({
+        level: sev,
+        msg: `${label}: target min ${nc.min}${unitShort} — maksimal hanya bisa ${fmt(maxNut)}${unitShort} (kurang ${gap.toFixed(1)})`
+      });
+      comparisons.push({
+        label,
+        target: `≥ ${nc.min}`,
+        possible: fmt(maxNut),
+        unit: unitShort,
+        status: "fail"
+      });
+      const best = sortedHigh[0];
+      if (nc.key === "cp") {
+        suggestions.push(`Protein Kasar terlalu rendah — nilai maksimal ${fmt(maxNut)}% vs target min ${nc.min}%. Tambahkan Bungkil Kedelai 44 (CP 46%), Tepung Ikan 60% (CP 61%), atau Bungkil Kacang Tanah (CP 46%). Naikkan batas maksimum bahan protein di tab Formula.`);
+      } else if (nc.key === "tdn" || nc.key === "me" || nc.key === "nem" || nc.key === "neg") {
+        suggestions.push(`Energi terlalu rendah — perbesar proporsi Jagung Kuning Giling (TDN 86%), Gaplek (TDN 76%), atau Molases (TDN 77%). Pastikan batas maksimum bahan energi ≥ 40–60% di tab Formula.`);
+      } else if (nc.key === "ca") {
+        suggestions.push(`Kalsium terlalu rendah — tambahkan CaCO3/Kapur (Ca 39%) dan naikkan batas maksimumnya hingga 1–2% ransum. Bisa juga ditambah DCP yang sekaligus menyumbang fosfor.`);
+      } else if (nc.key === "p") {
+        suggestions.push(`Fosfor terlalu rendah — tambahkan Dicalcium Phosphate/DCP (P 18.5%) dan naikkan batas maksimumnya. Rasio Ca:P ideal 1.5–2:1 perlu dijaga.`);
+      } else if (nc.key === "cf" || nc.key === "ndf" || nc.key === "adf") {
+        suggestions.push(`Serat terlalu rendah — tambahkan hijauan seperti Jerami Padi (CF 33%), Rumput Gajah (CF 30%), atau Silase Jagung (CF 24%). Serat minimal diperlukan untuk kesehatan rumen dan mencegah acidosis.`);
+      } else if (best) {
+        suggestions.push(`${label} terlalu rendah (maks ${fmt(maxNut)} vs target min ${nc.min}): tambahkan "${best.name}" atau naikkan batas maksimumnya di tab Formula.`);
+      }
+    } else if (nc.max != null && minNut > nc.max + 0.01) {
+      const gap = minNut - nc.max;
+      const sev = gap > 5 ? "berat" : gap > 2 ? "sedang" : "ringan";
+      reasons.push({
+        level: sev,
+        msg: `${label}: target max ${nc.max}${unitShort} — minimum formulasi sudah ${fmt(minNut)}${unitShort} (kelebihan ${gap.toFixed(1)})`
+      });
+      comparisons.push({
+        label,
+        target: `≤ ${nc.max}`,
+        possible: fmt(minNut),
+        unit: unitShort,
+        status: "fail"
+      });
+      if (nc.key === "cp") {
+        suggestions.push(`Protein Kasar terlalu tinggi — nilai minimum ${fmt(minNut)}% sudah di atas target max ${nc.max}%. Kurangi batas minimum Tepung Ikan atau Bungkil Kedelai, atau ganti sebagian dengan sumber energi (jagung, dedak, onggok).`);
+      } else if (nc.key === "ca") {
+        suggestions.push(`Kalsium terlalu tinggi — nilai minimum ${fmt(minNut)}% sudah melebihi target max ${nc.max}%. Kurangi batas minimum CaCO3 atau DCP. Kelebihan kalsium mengganggu absorpsi fosfor dan mineral lain.`);
+      } else if (nc.key === "p") {
+        suggestions.push(`Fosfor terlalu tinggi — nilai minimum ${fmt(minNut)}% melebihi target max ${nc.max}%. Kurangi batas minimum Tepung Ikan atau DCP. Kelebihan fosfor menyebabkan gangguan absorpsi mineral dan risiko urolitiasis.`);
+      } else if (nc.key === "cf" || nc.key === "ndf" || nc.key === "adf") {
+        suggestions.push(`Serat terlalu tinggi — nilai minimum ${fmt(minNut)}% melebihi target max ${nc.max}%. Kurangi proporsi hijauan atau turunkan batas minimum bahan berserat tinggi. Serat berlebih menurunkan kecernaan dan konsumsi pakan.`);
+      } else if (nc.key === "ee") {
+        suggestions.push(`Lemak Kasar terlalu tinggi — nilai minimum ${fmt(minNut)}% melebihi target max ${nc.max}%. Kurangi bahan berlemak tinggi seperti Dedak Padi (EE 14%) atau Bungkil Kelapa Sawit (EE 8.3%).`);
+      } else if (nc.key === "tdn" || nc.key === "me") {
+        suggestions.push(`Energi terlalu tinggi — nilai minimum sudah ${fmt(minNut)} vs target max ${nc.max}. Kurangi proporsi bahan berenergi tinggi atau tambahkan lebih banyak hijauan untuk menyeimbangkan.`);
+      } else {
+        suggestions.push(`${label} terlalu tinggi — nilai minimum ${fmt(minNut)} melebihi target max ${nc.max}. Kurangi batas minimum atau proporsi bahan yang tinggi kandungan ${label.toLowerCase()}.`);
+      }
+    } else if (nc.min != null && nc.max != null) {
+      // Compute true midpoint of achievable range (unclamped)
+      const midNut = (minNut + maxNut) / 2;
+      const rangeWidth = nc.max - nc.min;
+      // Status based on where achievable midpoint sits relative to target
+      let nutStatus = "ok";
+      let tipis = "";
+      if (midNut < nc.min) {
+        // Achievable range is mostly below target
+        const gap = nc.min - midNut;
+        nutStatus = gap < rangeWidth * 0.15 ? "warn" : "fail";
+        tipis = gap < rangeWidth * 0.15 ? "Tipis Bawah" : "";
+      } else if (midNut > nc.max) {
+        // Achievable range is mostly above target
+        const gap = midNut - nc.max;
+        nutStatus = gap < rangeWidth * 0.15 ? "warn" : "fail";
+        tipis = gap < rangeWidth * 0.15 ? "Tipis Atas" : "";
+      } else {
+        // Midpoint within range — check if it's close to boundary
+        const distMin = midNut - nc.min;
+        const distMax = nc.max - midNut;
+        if (distMin < rangeWidth * 0.1) { nutStatus = "warn"; tipis = "Tipis Bawah"; }
+        else if (distMax < rangeWidth * 0.1) { nutStatus = "warn"; tipis = "Tipis Atas"; }
+        else { nutStatus = "ok"; tipis = ""; }
+      }
+      const displayVal = midNut;
+      comparisons.push({
+        label,
+        target: `${nc.min}–${nc.max}`,
+        possible: fmt(displayVal),
+        possibleRange: `${fmt(minNut)}–${fmt(maxNut)}`,
+        unit: unitShort,
+        status: nutStatus,
+        tipis: tipis
+      });
+    } else if (nc.min != null) {
+      const warn = maxNut < nc.min * 1.1;
+      comparisons.push({
+        label,
+        target: `≥ ${nc.min}`,
+        possible: fmt(Math.min(maxNut,(minNut+maxNut)/2)),
+        possibleRange: `${fmt(minNut)}–${fmt(maxNut)}`,
+        unit: unitShort,
+        status: warn ? "warn" : "ok"
+      });
+    } else if (nc.max != null) {
+      const warn = minNut > nc.max * 0.9;
+      comparisons.push({
+        label,
+        target: `≤ ${nc.max}`,
+        possible: fmt(Math.max(nc.max*0.8,(minNut+maxNut)/2)),
+        possibleRange: `${fmt(minNut)}–${fmt(maxNut)}`,
+        unit: unitShort,
+        status: warn ? "warn" : "ok"
+      });
+    }
+  }
+
+  // --- Too few ingredients ---
+  if (ings.length < 3) {
+    reasons.push({
+      level: "sedang",
+      msg: `Hanya ${ings.length} bahan dipilih — terlalu sedikit untuk memenuhi semua constraint secara bersamaan.`
+    });
+    suggestions.push("Tambahkan lebih banyak bahan (minimal 4–6) agar solver memiliki fleksibilitas lebih besar.");
+  }
+
+  // --- Missing key ingredient types ---
+  const hasHighProtein = ings.some(g => (g.cp || 0) > 20);
+  const hasHighEnergy = ings.some(g => (g.tdn || 0) > 70 || (g.me || 0) > 2.8);
+  const needsProtein = activeNuts.some(n => n.key === "cp");
+  const needsEnergy = activeNuts.some(n => n.key === "tdn" || n.key === "me");
+  if (needsProtein && !hasHighProtein) {
+    reasons.push({
+      level: "sedang",
+      msg: "Tidak ada bahan berprotein tinggi (CP > 20%). Target protein sulit dicapai."
+    });
+    suggestions.push("Tambahkan bahan protein tinggi: Bungkil Kedelai 44, Tepung Ikan 60%, atau Bungkil Kacang Tanah.");
+  }
+  if (needsEnergy && !hasHighEnergy) {
+    reasons.push({
+      level: "sedang",
+      msg: "Tidak ada bahan energi tinggi (TDN > 70% / ME > 2.8 Mcal/kg). Target energi sulit dicapai."
+    });
+    suggestions.push("Tambahkan bahan energi tinggi: Jagung Kuning Giling, Gaplek, atau Molases Tebu.");
+  }
+
+  // --- Total inclusion feasibility only (ingredient-level ranges are scientifically valid) ---
+  if (totalMin > 100) {
+    comparisons.unshift({
+      label: "Total Minimum Inklusi",
+      sublabel: "Semua bahan · % BK",
+      target: "≤ 100",
+      possible: totalMin.toFixed(1),
+      unit: "%",
+      status: "fail",
+      isIngredient: true,
+      ingMin: null,
+      ingMax: null
+    });
+    suggestions.push(`Total minimum inklusi saat ini ${totalMin.toFixed(1)}% — melebihi 100%. Kurangi batas minimum pada beberapa bahan di tab Formula.`);
+  }
+  if (totalMax < 100) {
+    comparisons.unshift({
+      label: "Total Maksimum Inklusi",
+      sublabel: "Semua bahan · % BK",
+      target: "≥ 100",
+      possible: totalMax.toFixed(1),
+      unit: "%",
+      status: "fail",
+      isIngredient: true,
+      ingMin: null,
+      ingMax: null
+    });
+    suggestions.push(`Total maksimum inklusi hanya ${totalMax.toFixed(1)}% — tidak bisa mencapai 100%. Naikkan batas maksimum beberapa bahan di tab Formula.`);
+  }
+  // --- Detect simultaneous constraint conflict (each nutrient OK individually, but not together) ---
+  const problemRows = comparisons.filter(c => c.status !== "ok");
+  const allOkButFailed = reasons.length === 0 && problemRows.length === 0;
+  if (allOkButFailed) {
+    // This is the most common hard case: each nutrient is reachable alone,
+    // but satisfying ALL constraints SIMULTANEOUSLY is impossible.
+    // Try to identify which pair/group is most likely conflicting.
+    const activeKeys = activeNuts.map(n => n.key);
+    const conflictPairs = [];
+    // Check high-protein vs high-energy conflict (classic antagonism)
+    const hasCPConst  = activeNuts.find(n=>n.key==="cp");
+    const hasMEConst  = activeNuts.find(n=>n.key==="me"||n.key==="tdn");
+    const hasCFConst  = activeNuts.find(n=>n.key==="cf");
+    const hasCaConst  = activeNuts.find(n=>n.key==="ca");
+    const hasPConst   = activeNuts.find(n=>n.key==="p");
+
+    // Detect CP too many ingredients with high protein → min CP already over max target
+    if (hasCPConst) {
+      const baseCP = ings.reduce((s,g,i)=>s+(g.cp||0)*lb[i]/100,0);
+      if (hasCPConst.max!=null && baseCP > hasCPConst.max) {
+        comparisons.push({label:"Protein Kasar (CP)",target:`≤ ${hasCPConst.max}`,
+          possible:fmt(baseCP),unit:"%",status:"fail",
+          possibleRange:`${fmt(baseCP)}+`});
+        reasons.push({level:"berat",
+          msg:`Minimum inklusi bahan sudah menghasilkan CP ${fmt(baseCP)}% — melebihi target max ${hasCPConst.max}%. Kurangi batas minimum bahan berprotein tinggi.`});
+        suggestions.push(`Turunkan batas minimum bahan berprotein tinggi (Tepung Ikan, Bungkil Kedelai) atau naikkan target max CP dari ${hasCPConst.max}% ke ≥ ${fmt(baseCP)}%.`);
+      }
+    }
+    if (hasCaConst) {
+      const baseCa = ings.reduce((s,g,i)=>s+(g.ca||0)*lb[i]/100,0);
+      if (hasCaConst.max!=null && baseCa > hasCaConst.max) {
+        comparisons.push({label:"Kalsium (Ca)",target:`≤ ${hasCaConst.max}`,
+          possible:fmt(baseCa),unit:"%",status:"fail",
+          possibleRange:`${fmt(baseCa)}+`});
+        reasons.push({level:"berat",
+          msg:`Minimum inklusi bahan sudah menghasilkan Ca ${fmt(baseCa)}% — melebihi target max ${hasCaConst.max}%. Kurangi batas minimum bahan tinggi Ca.`});
+        suggestions.push(`Kurangi batas minimum CaCO3 atau DCP, atau naikkan target max Ca dari ${hasCaConst.max}% ke ≥ ${fmt(baseCa)}%.`);
+      }
+    }
+    if (hasPConst) {
+      const baseP = ings.reduce((s,g,i)=>s+(g.p||0)*lb[i]/100,0);
+      if (hasPConst.max!=null && baseP > hasPConst.max) {
+        comparisons.push({label:"Fosfor (P)",target:`≤ ${hasPConst.max}`,
+          possible:fmt(baseP),unit:"%",status:"fail",
+          possibleRange:`${fmt(baseP)}+`});
+        reasons.push({level:"berat",
+          msg:`Minimum inklusi bahan sudah menghasilkan P ${fmt(baseP)}% — melebihi target max ${hasPConst.max}%. Kurangi batas minimum bahan tinggi P.`});
+        suggestions.push(`Kurangi batas minimum Tepung Ikan atau DCP, atau naikkan target max Fosfor dari ${hasPConst.max}% ke ≥ ${fmt(baseP)}%.`);
+      }
+    }
+
+    // If still no specific reason found — check if total inclusion is the culprit
+    if (reasons.length === 0) {
+      const allInRange = comparisons.every(c=>c.status==="ok");
+      if (allInRange && (totalMin > 95 || totalMax < 105)) {
+        // Nutrients all feasible, failure likely due to inclusion bounds being too tight
+        reasons.push({level:"sedang",
+          msg:`Semua target nutrisi dapat dicapai secara individual. Kegagalan kemungkinan disebabkan batas inklusi bahan yang terlalu ketat — total minimum saat ini ${totalMin.toFixed(1)}%.`});
+        suggestions.unshift(`Cek batas minimum inklusi di tab Formula. Total minimum inklusi saat ini ${totalMin.toFixed(1)}% — jika mendekati 100%, optimizer tidak punya ruang untuk bergerak.`);
+      } else {
+        reasons.push({level:"sedang",
+          msg:`${activeKeys.length} target nutrisi aktif sekaligus — setiap nutrisi bisa dicapai sendiri-sendiri, tapi kombinasi bahan yang tersedia tidak bisa memenuhi semua target bersamaan.`});
+        // Keep individual statuses accurate — do not bulk-convert ok to warn
+      }
+    }
+
+    // Nutrition-based suggestions based on which nutrients are active
+    const hasCP  = activeNuts.find(n=>n.key==="cp");
+    const hasTDN = activeNuts.find(n=>n.key==="tdn");
+    const hasME  = activeNuts.find(n=>n.key==="me");
+    const hasCF  = activeNuts.find(n=>n.key==="cf");
+    const hasCa2 = activeNuts.find(n=>n.key==="ca");
+    const hasP2  = activeNuts.find(n=>n.key==="p");
+    const hasNDF = activeNuts.find(n=>n.key==="ndf");
+
+    if (hasTDN || hasME) {
+      suggestions.push("Penuhi kebutuhan energi dengan meningkatkan proporsi jagung kuning giling, gaplek, atau molases. Bahan-bahan ini memiliki TDN dan ME tinggi yang efisien untuk penggemukan.");
+    }
+    if (hasCP) {
+      const cpMax = hasCP.max;
+      const cpMin = hasCP.min;
+      if (cpMax && cpMax <= 14) {
+        suggestions.push(`Target protein ${cpMin}–${cpMax}% cocok untuk fase penggemukan — gunakan bungkil kelapa sawit atau bungkil kelapa sebagai sumber protein moderat agar tidak mudah melebihi batas atas.`);
+      } else if (cpMin && cpMin >= 16) {
+        suggestions.push(`Target protein tinggi (≥${cpMin}%) membutuhkan bahan berprotein tinggi seperti bungkil kedelai 44%, tepung ikan, atau bungkil kacang tanah dalam proporsi yang cukup.`);
+      }
+    }
+    if (hasCF) {
+      suggestions.push("Serat kasar perlu dijaga keseimbangannya — hijauan seperti jerami padi, rumput gajah, atau silase jagung berfungsi menjaga kesehatan rumen sekaligus menekan biaya ransum.");
+    }
+    if (hasNDF) {
+      suggestions.push("Kadar NDF yang cukup (minimal 25–28% BK untuk sapi) penting untuk motilitas rumen. Pastikan ada sumber hijauan berserat tinggi seperti jerami atau hay dalam ransum.");
+    }
+    if (hasCa2 || hasP2) {
+      suggestions.push("Keseimbangan rasio Ca:P yang ideal adalah 1.5–2:1. Gunakan CaCO3 untuk koreksi kalsium dan Dicalcium Phosphate (DCP) untuk koreksi fosfor sekaligus secara presisi.");
+    }
+    // Cek rasio Ca:P jika keduanya aktif
+    if (hasCa2 && hasP2 && hasCa2.min && hasP2.max) {
+      const caP_ratio = hasCa2.min / hasP2.max;
+      if (caP_ratio < 1.5) {
+        suggestions.push(`Rasio Ca:P saat ini ${caP_ratio.toFixed(1)}:1 — di bawah ideal. Pertimbangkan menaikkan target kalsium atau menurunkan target fosfor agar ransum tidak mengganggu absorpsi mineral.`);
+      }
+    }
+    // General nutrition principle if constraints conflict
+    suggestions.push("Pastikan bahan pakan yang dipilih bisa saling melengkapi: sumber energi (jagung, dedak) + sumber protein (bungkil kedelai, bungkil kelapa) + hijauan serat (jerami, silase) + mineral koreksi (CaCO3, DCP, garam, premix).");
+  }
+
+  // ── Smart context-aware suggestions ─────────────────────────────────────
+  var smartSugg = generateSmartSuggestions(
+    ings, inclBounds, nutCons, reasons, comparisons,
+    feedLib || ings, animalId || "sapi_potong", phaseId || "grower"
+  );
+  const seenSet = new Set();
+  const merged = suggestions.concat(smartSugg).filter(function(s){
+    if(seenSet.has(s))return false; seenSet.add(s); return true;
+  });
+  return {
+    reasons: reasons,
+    comparisons: comparisons,
+    suggestions: merged.slice(0,8)
+  };
+}
+
+// ── AUTO-PILOT ENGINE ──
+// ══════════════════════════════════════════════════════════
+// SMART AUTO-PILOT ENGINE
+// Analisis bahan → pilih otomatis → set inklusi → set target
+// ══════════════════════════════════════════════════════════
+
+function runAutoPilot(feedLib, animalId, phaseId) {
+  var animal = ANIMALS[animalId];
+  if (!animal) return null;
+  var phase  = animal.phases.find(function(p){ return p.id===phaseId; }) || animal.phases[0];
+  var reqs   = phase.reqs || {};
+  var isUnggas = animalId==='broiler' || animalId==='layer';
+
+  // ── Step 1: Classify feedLib by function ──────────────────────────────────
+  var lib = feedLib || [];
+
+  // Score each ingredient for usefulness in this context
+  function score(ing) {
+    var s = 0;
+    if (isUnggas) {
+      // Unggas: prioritise energy density and protein, penalise high fibre
+      if (ing.cat==='energy')   s += ing.me  > 3.0 ? 30 : ing.me  > 2.7 ? 15 : 5;
+      if (ing.cat==='protein')  s += ing.cp  > 40  ? 30 : ing.cp  > 20  ? 15 : 5;
+      if ((ing.cf||0) > 10)     s -= 15;
+      if (ing.cat==='roughage') s -= 20;
+    } else {
+      // Ruminan: balans energi, protein, serat
+      if (ing.cat==='energy')   s += (ing.tdn||0) > 75 ? 25 : (ing.tdn||0) > 65 ? 15 : 5;
+      if (ing.cat==='protein')  s += (ing.cp||0)  > 40  ? 25 : (ing.cp||0)  > 15  ? 15 : 5;
+      if (ing.cat==='roughage') s += 20; // serat wajib ruminan
+      if ((ing.cf||0) > 30 && !isUnggas) s += 5;
+    }
+    if (ing.cat==='additive') s += 20; // mineral selalu dibutuhkan
+    // Penalise very expensive (> 10000/kg)
+    if (ing.price > 10000) s -= 5;
+    return s;
+  }
+
+  // ── Step 2: Select best combination per category ──────────────────────────
+  var sel   = new Set();
+  var bounds = {};
+
+  function add(id, min, max) {
+    sel.add(id);
+    bounds[id] = { min: min, max: max };
+  }
+
+  // --- ENERGI ---
+  var energyPool = lib.filter(function(f){ return f.cat==='energy'; })
+    .sort(function(a,b){ return score(b)-score(a); });
+
+  if (!isUnggas) {
+    // Ruminan: ambil 2–3 sumber energi
+    // 1. Sumber energi utama (TDN tinggi)
+    var mainEnergy = energyPool.find(function(f){ return (f.tdn||0)>80; }) ||
+                     energyPool.find(function(f){ return (f.tdn||0)>70; }) ||
+                     energyPool[0];
+    if (mainEnergy) add(mainEnergy.id, 0, phaseId==='finisher'?55:45);
+
+    // 2. Sumber energi sekunder berbeda tipe
+    var secEnergy = energyPool.find(function(f){
+      return f.id!==mainEnergy?.id &&
+             ((f.tdn||0)>60 || f.cat==='energy') &&
+             f.dm < 50; // bahan basah/cair untuk palatabilitas
+    });
+    if (!secEnergy) secEnergy = energyPool.find(function(f){
+      return f.id!==(mainEnergy&&mainEnergy.id) && (f.tdn||0)>60;
+    });
+    if (secEnergy) add(secEnergy.id, 0, phaseId==='finisher'?12:8);
+  } else {
+    // Unggas: jagung dominan
+    var corn = energyPool.find(function(f){ return (f.me||0)>3.0; }) || energyPool[0];
+    if (corn) add(corn.id, 40, 65);
+    var secE = energyPool.find(function(f){ return f.id!==(corn&&corn.id) && f.dm>80; });
+    if (secE) add(secE.id, 0, 10);
+  }
+
+  // --- PROTEIN ---
+  var proteinPool = lib.filter(function(f){ return f.cat==='protein'; })
+    .sort(function(a,b){ return score(b)-score(a); });
+
+  var cpTarget = reqs.cp ? (reqs.cp.min+reqs.cp.max)/2 : (isUnggas?20:13);
+
+  if (!isUnggas) {
+    // Ruminan: 1 protein tinggi + 1 protein lokal murah
+    var mainProt = proteinPool.find(function(f){ return (f.cp||0)>40; }) ||
+                   proteinPool.find(function(f){ return (f.cp||0)>20; });
+    if (mainProt) {
+      var pmMax = cpTarget > 14 ? 25 : 20;
+      add(mainProt.id, 0, pmMax);
+    }
+    // Protein lokal (ampas tahu, bungkil kelapa) jika tersedia
+    var localProt = proteinPool.find(function(f){
+      return f.id!==(mainProt&&mainProt.id) &&
+             (f.cp||0)>10 && (f.cp||0)<40 &&
+             f.price < 5000;
+    });
+    if (localProt) add(localProt.id, 0, 20);
+  } else {
+    // Unggas: BKK utama + tepung ikan kalau CP tinggi
+    var bkk = proteinPool.find(function(f){ return (f.cp||0)>40; });
+    if (bkk) add(bkk.id, 15, 35);
+    if (cpTarget > 20) {
+      var fishMeal = proteinPool.find(function(f){ return (f.cp||0)>55; });
+      if (fishMeal && fishMeal.id !== (bkk&&bkk.id)) add(fishMeal.id, 2, 8);
+    }
+  }
+
+  // --- ROUGHAGE (ruminan only) ---
+  if (!isUnggas) {
+    var roughPool = lib.filter(function(f){ return f.cat==='roughage'; })
+      .sort(function(a,b){ return score(b)-score(a); });
+
+    // Sumber serat utama
+    var mainRough = roughPool.find(function(f){ return (f.cf||0)>25 && f.dm>50; }) ||
+                    roughPool.find(function(f){ return (f.cf||0)>20; }) ||
+                    roughPool[0];
+    if (mainRough) {
+      var rfMax = phaseId==='finisher' ? 25 : phaseId==='starter' ? 30 : 35;
+      add(mainRough.id, 0, rfMax);
+    }
+
+    // Sumber serat segar/silase jika ada
+    var freshRough = roughPool.find(function(f){
+      return f.id!==(mainRough&&mainRough.id) && f.dm < 40;
+    });
+    if (freshRough) add(freshRough.id, 0, 20);
+  }
+
+  // --- ADDITIVE / MINERAL ---
+  var addPool = lib.filter(function(f){ return f.cat==='additive'; });
+
+  // Garam NaCl
+  var salt = addPool.find(function(f){ return (f.id===24)||(f.name&&f.name.toLowerCase().includes('garam')); });
+  if (salt) add(salt.id, 0.3, 0.8);
+
+  // Premix
+  var premix = addPool.find(function(f){ return (f.id===25)||(f.name&&f.name.toLowerCase().includes('premix')); });
+  if (premix) add(premix.id, 0.2, 0.5);
+
+  // CaCO3
+  var caco3 = addPool.find(function(f){ return (f.id===22)||(f.name&&f.name.toLowerCase().includes('kap')); });
+  if (caco3) {
+    var caMax = (animalId==='layer'&&(phaseId==='layer'||phaseId==='prelayer')) ? 9 : 1.5;
+    add(caco3.id, 0, caMax);
+  }
+
+  // DCP
+  var dcp = addPool.find(function(f){ return (f.id===23)||(f.name&&f.name.toLowerCase().includes('dicalcium')); });
+  if (dcp) add(dcp.id, 0, 1.0);
+
+  // Urea untuk ruminan
+  if (!isUnggas && cpTarget > 13) {
+    var urea = addPool.find(function(f){ return (f.id===21)||(f.name&&f.name.toLowerCase().includes('urea')); });
+    if (urea) add(urea.id, 0, 1.0);
+  }
+
+  // Sodium bicarbonat untuk finisher intensif
+  if (animalId==='sapi_potong' && phaseId==='finisher') {
+    var sbc = addPool.find(function(f){ return (f.id===26)||(f.name&&f.name.toLowerCase().includes('bicarb')); });
+    if (sbc) add(sbc.id, 0, 1.5);
+  }
+
+  // ── Step 3: Build nutrient constraints from NRC targets ───────────────────
+  var nutReqs = buildNutReqs(animalId, phaseId);
+
+  // ── Step 4: Build explanation ──────────────────────────────────────────────
+  var selArr = Array.from(sel);
+  var selNames = selArr.map(function(id){
+    var ing = (feedLib||[]).find(function(f){ return f.id===id; });
+    return ing ? ing.name : 'ID '+id;
+  });
+
+  var explanation = [
+    { icon:'🐄', text: animal.label+' – '+phase.label+' ('+phase.sub+')' },
+    { icon:'🌾', text: selArr.length+' bahan dipilih otomatis dari '+lib.length+' tersedia' },
+    { icon:'🎯', text: nutReqs.filter(function(n){ return n.active; }).length+' target nutrisi aktif (NRC '+phase.label+')' },
+    { icon:'⚡', text: 'Siap dioptimasi — tekan ▶ untuk hitung formulasi' },
+  ];
+
+  return {
+    selIds:      sel,
+    bounds:      bounds,
+    nutReqs:     nutReqs,
+    explanation: explanation,
+    animalLabel: animal.label,
+    phaseLabel:  phase.label
+  };
+}
+
+// ─────────────────────────────────────────────
+// DESIGN SYSTEM
+// ─────────────────────────────────────────────
+const T = {
+  primary: "#2F6B3F",
+  primaryLight: "#E8F2EA",
+  primaryDark: "#1B4D2A",
+  bg: "#F8FAF8",
+  card: "#FFFFFF",
+  text: "#1F2937",
+  textSec: "#6B7280",
+  border: "#E5E7EB",
+  borderLight: "#F3F4F6",
+  success: "#2E7D32",
+  successBg: "#ECFDF3",
+  warn: "#B7791F",
+  warnBg: "#FFFBEB",
+  danger: "#C53030",
+  dangerBg: "#FEF2F2",
+  muted: "#9CA3AF",
+  font: "'Inter','SF Pro Display',system-ui,-apple-system,sans-serif",
+  radius: {
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 20
+  },
+  shadow: {
+    sm: "0 1px 2px rgba(0,0,0,0.04)",
+    md: "0 2px 8px rgba(0,0,0,0.06)"
+  }
+};
+const CAT = {
+  energy: {
+    label: "Energi",
+    color: "#92400E",
+    bg: "#FEF3C7",
+    dot: "#D97706"
+  },
+  protein: {
+    label: "Protein",
+    color: "#065F46",
+    bg: "#D1FAE5",
+    dot: "#059669"
+  },
+  roughage: {
+    label: "Hijauan",
+    color: "#1E3A8A",
+    bg: "#DBEAFE",
+    dot: "#3B82F6"
+  },
+  additive: {
+    label: "Aditif",
+    color: "#4C1D95",
+    bg: "#EDE9FE",
+    dot: "#7C3AED"
+  }
+};
+
+// ─────────────────────────────────────────────
+// SVG ICONS
+// ─────────────────────────────────────────────
+const IconLeaf = ({
+  size = 20,
+  color = "currentColor"
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: color,
+  strokeWidth: "2",
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("path", {
+  d: "M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"
+}), /*#__PURE__*/React.createElement("path", {
+  d: "M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"
+}));
+const IconLibrary = ({
+  size = 22,
+  active = false
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: active ? 2.2 : 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("path", {
+  d: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20"
+}), /*#__PURE__*/React.createElement("path", {
+  d: "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "12",
+  y1: "6",
+  x2: "16",
+  y2: "6"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "12",
+  y1: "10",
+  x2: "16",
+  y2: "10"
+}));
+const IconFormula = ({
+  size = 22,
+  active = false
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: active ? 2.2 : 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("path", {
+  d: "M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"
+}));
+const IconTarget = ({
+  size = 22,
+  active = false
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: active ? 2.2 : 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("circle", {
+  cx: "12",
+  cy: "12",
+  r: "10"
+}), /*#__PURE__*/React.createElement("circle", {
+  cx: "12",
+  cy: "12",
+  r: "6"
+}), /*#__PURE__*/React.createElement("circle", {
+  cx: "12",
+  cy: "12",
+  r: "2"
+}));
+const IconChart = ({
+  size = 22,
+  active = false
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: active ? 2.2 : 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("line", {
+  x1: "18",
+  y1: "20",
+  x2: "18",
+  y2: "10"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "12",
+  y1: "20",
+  x2: "12",
+  y2: "4"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "6",
+  y1: "20",
+  x2: "6",
+  y2: "14"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "2",
+  y1: "20",
+  x2: "22",
+  y2: "20"
+}));
+const IconPlay = ({
+  size = 20
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "currentColor"
+}, /*#__PURE__*/React.createElement("polygon", {
+  points: "5 3 19 12 5 21 5 3"
+}));
+const IconPlus = ({
+  size = 16
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2.5",
+  strokeLinecap: "round"
+}, /*#__PURE__*/React.createElement("line", {
+  x1: "12",
+  y1: "5",
+  x2: "12",
+  y2: "19"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "5",
+  y1: "12",
+  x2: "19",
+  y2: "12"
+}));
+const IconEdit = ({
+  size = 15
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2",
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("path", {
+  d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"
+}), /*#__PURE__*/React.createElement("path", {
+  d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"
+}));
+const IconSearch = ({
+  size = 16
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2",
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("circle", {
+  cx: "11",
+  cy: "11",
+  r: "8"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "21",
+  y1: "21",
+  x2: "16.65",
+  y2: "16.65"
+}));
+const IconX = ({
+  size = 14
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2.5",
+  strokeLinecap: "round"
+}, /*#__PURE__*/React.createElement("line", {
+  x1: "18",
+  y1: "6",
+  x2: "6",
+  y2: "18"
+}), /*#__PURE__*/React.createElement("line", {
+  x1: "6",
+  y1: "6",
+  x2: "18",
+  y2: "18"
+}));
+const IconCheck = ({
+  size = 14
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2.5",
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("polyline", {
+  points: "20 6 9 17 4 12"
+}));
+const IconChevronRight = ({
+  size = 14
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "2",
+  strokeLinecap: "round",
+  strokeLinejoin: "round"
+}, /*#__PURE__*/React.createElement("polyline", {
+  points: "9 18 15 12 9 6"
+}));
+
+// ─────────────────────────────────────────────
+// SHARED PRIMITIVES
+// ─────────────────────────────────────────────
+function Toggle({
+  on,
+  color,
+  onChange
+}) {
+  const c = color || T.primary;
+  return /*#__PURE__*/React.createElement("div", {
+    onClick: onChange,
+    style: {
+      position: "relative",
+      width: 44,
+      height: 26,
+      borderRadius: 13,
+      background: on ? c : "#D1D5DB",
+      cursor: "pointer",
+      transition: "background 0.2s ease",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      top: 3,
+      left: on ? 21 : 3,
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      background: "#fff",
+      boxShadow: "0 1px 3px rgba(0,0,0,0.15)",
+      transition: "left 0.2s ease"
+    }
+  }));
+}
+function NutBar({
+  minV,
+  maxV,
+  val,
+  color,
+  sc
+}) {
+  const lo = minV * 0.8,
+    hi = maxV * 1.2,
+    rng = hi - lo || 1;
+  const toB = v => Math.max(0, Math.min(100, (v - lo) / rng * 100));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: 5,
+      background: "#F3F4F6",
+      borderRadius: 3,
+      position: "relative",
+      overflow: "hidden",
+      marginTop: 6
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      left: toB(minV) + "%",
+      right: 100 - toB(maxV) + "%",
+      height: "100%",
+      background: color + "22",
+      borderRadius: 2
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      left: toB(val) + "%",
+      top: 0,
+      width: 3,
+      height: "100%",
+      background: sc,
+      borderRadius: 2,
+      transform: "translateX(-50%)",
+      boxShadow: "0 0 0 1px " + sc + "44"
+    }
+  }));
+}
+function StatusBadge({
+  status,
+  text
+}) {
+  const cfg = {
+    ok: {
+      bg: T.successBg,
+      color: T.success,
+      border: "#A7F3D0"
+    },
+    warn: {
+      bg: T.warnBg,
+      color: T.warn,
+      border: "#FCD34D"
+    },
+    fail: {
+      bg: T.dangerBg,
+      color: T.danger,
+      border: "#FCA5A5"
+    }
+  };
+  const s = cfg[status] || cfg.ok;
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "inline-flex",
+      alignItems: "center",
+      background: s.bg,
+      color: s.color,
+      border: "1px solid " + s.border,
+      fontSize: 11,
+      fontWeight: 600,
+      padding: "2px 8px",
+      borderRadius: 6,
+      letterSpacing: 0.2,
+      lineHeight: 1.6,
+      whiteSpace: "nowrap"
+    }
+  }, text);
+}
+function SectionLabel({
+  children,
+  style = {}
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.muted,
+      letterSpacing: 0.8,
+      textTransform: "uppercase",
+      marginBottom: 10,
+      paddingLeft: 2,
+      ...style
+    }
+  }, children);
+}
+function Card({
+  children,
+  style = {},
+  noPad = false
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.card,
+      borderRadius: T.radius.lg,
+      border: "1px solid " + T.border,
+      boxShadow: T.shadow.sm,
+      padding: noPad ? 0 : 16,
+      ...style
+    }
+  }, children);
+}
+function PrimaryBtn({
+  onClick,
+  disabled,
+  children,
+  style = {},
+  fullWidth = false
+}) {
+  const [hover, setHover] = useState(false);
+  return /*#__PURE__*/React.createElement("button", {
+    onClick: onClick,
+    disabled: disabled,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    style: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+      width: fullWidth ? "100%" : "auto",
+      height: 44,
+      padding: "0 20px",
+      background: disabled ? "#E5E7EB" : hover ? T.primaryDark : T.primary,
+      color: disabled ? T.muted : "#fff",
+      border: "none",
+      borderRadius: T.radius.md,
+      fontSize: 14,
+      fontWeight: 600,
+      fontFamily: T.font,
+      cursor: disabled ? "not-allowed" : "pointer",
+      transition: "background 0.2s ease, transform 0.1s ease",
+      transform: hover && !disabled ? "translateY(-1px)" : "none",
+      boxShadow: hover && !disabled ? "0 4px 12px rgba(47,107,63,0.3)" : "none",
+      ...style
+    }
+  }, children);
+}
+function GhostBtn({
+  onClick,
+  children,
+  style = {}
+}) {
+  const [hover, setHover] = useState(false);
+  return /*#__PURE__*/React.createElement("button", {
+    onClick: onClick,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    style: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      height: 36,
+      padding: "0 14px",
+      background: hover ? "#F3F4F6" : "transparent",
+      color: T.textSec,
+      border: "1px solid " + T.border,
+      borderRadius: T.radius.sm,
+      fontSize: 13,
+      fontWeight: 500,
+      fontFamily: T.font,
+      cursor: "pointer",
+      transition: "all 0.15s ease",
+      ...style
+    }
+  }, children);
+}
+
+// ─────────────────────────────────────────────
+// APP ROOT
+// ─────────────────────────────────────────────
+function App() {
+  const [feedLib, setFeedLib] = useState(INIT_FEEDS);
+  const [tab, setTab] = useState("library");
+  const [selIds, setSelIds] = useState(DEF_SEL);
+  const [bounds, setBounds] = useState(DEF_BOUNDS);
+  const [animalId, setAnimalId] = useState("sapi_potong");
+  const [phaseId, setPhaseId] = useState("grower");
+  const [nutReqs, setNutReqs] = useState(() => buildNutReqs("sapi_potong", "grower"));
+  const [result, setResult] = useState(null);
+  const [running, setRunning] = useState(false);
+  const [dmBase, setDmBase] = useState(true);
+  const [editIng, setEditIng] = useState(null);
+  const [libCat, setLibCat] = useState("all");
+  const [libQ, setLibQ] = useState("");
+  const selIngs = useMemo(() => feedLib.filter(f => selIds.has(f.id)), [feedLib, selIds]);
+  const toggleIng = useCallback(id => {
+    setSelIds(p => {
+      const s = new Set(p);
+      s.has(id) ? s.delete(id) : s.add(id);
+      return s;
+    });
+  }, []);
+  const updBound = useCallback((id, type, raw) => {
+    const v = Math.max(0, parseFloat(raw) || 0);
+    setBounds(p => ({
+      ...p,
+      [id]: {
+        ...(p[id] || {
+          min: 0,
+          max: 100
+        }),
+        [type]: v
+      }
+    }));
+  }, []);
+  const updNut = useCallback((key, field, val) => {
+    setNutReqs(p => p.map(n => n.key !== key ? n : {
+      ...n,
+      [field]: field === "active" ? val : val === "" ? null : parseFloat(val)
+    }));
+  }, []);
+  const [autoPilotResult, setAutoPilotResult] = React.useState(null);
+  function changeAnimal(aId) {
+    setAnimalId(aId);
+    const pid = ANIMALS[aId]?.phases[0]?.id || "";
+    setPhaseId(pid);
+    setNutReqs(buildNutReqs(aId, pid));
+    setAutoPilotResult(null);
+  }
+  function handleAutoPilot() {
+    const res = runAutoPilot(feedLib, animalId, phaseId);
+    if (!res) return;
+    setSelIds(res.selIds);
+    setBounds(prev => ({...prev, ...res.bounds}));
+    setNutReqs(res.nutReqs);
+    setAutoPilotResult(res);
+    setResult(null);
+    setTab("formula");
+  }
+  function changePhase(pid) {
+    setPhaseId(pid);
+    setNutReqs(buildNutReqs(animalId, pid));
+  }
+  function saveIng(ing) {
+    if (ing._isNew) {
+      const nid = Math.max(...feedLib.map(f => f.id)) + 1;
+      const {
+        _isNew,
+        ...r
+      } = ing;
+      setFeedLib(p => [...p, {
+        ...r,
+        id: nid
+      }]);
+    } else {
+      const {
+        _isNew,
+        ...r
+      } = ing;
+      setFeedLib(p => p.map(f => f.id === r.id ? r : f));
+    }
+    setEditIng(null);
+  }
+  function deleteIng(id) {
+    setFeedLib(p => p.filter(f => f.id !== id));
+    setSelIds(p => {
+      const s = new Set(p);
+      s.delete(id);
+      return s;
+    });
+    setEditIng(null);
+  }
+  function runOpt() {
+    setRunning(true);
+    setResult(null);
+    setTimeout(() => {
+      setResult(runOptimize(selIngs, bounds, nutReqs));
+      setRunning(false);
+      setTab("hasil");
+    }, 60);
+  }
+  const NAV = [{
+    id: "library",
+    label: "Library",
+    Icon: IconLibrary
+  }, {
+    id: "formula",
+    label: "Formula",
+    Icon: IconFormula
+  }, {
+    id: "target",
+    label: "Target",
+    Icon: IconTarget
+  }, {
+    id: "hasil",
+    label: "Hasil",
+    Icon: IconChart
+  }];
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100dvh",
+      width: "100%",
+      maxWidth: 480,
+      margin: "0 auto",
+      background: T.bg,
+      fontFamily: T.font,
+      overflow: "hidden",
+      WebkitFontSmoothing: "antialiased",
+      MozOsxFontSmoothing: "grayscale"
+    }
+  }, /*#__PURE__*/React.createElement("header", {
+    style: {
+      background: T.card,
+      borderBottom: "1px solid " + T.border,
+      padding: "12px 20px",
+      flexShrink: 0,
+      boxShadow: "0 1px 0 " + T.border
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 10
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      background: T.primaryLight,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center"
+    }
+  }, /*#__PURE__*/React.createElement(IconLeaf, {
+    size: 18,
+    color: T.primary
+  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 16,
+      fontWeight: 700,
+      color: T.text,
+      lineHeight: 1.2,
+      letterSpacing: -0.3
+    }
+  }, "Smart Feed"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: T.textSec,
+      marginTop: 1
+    }
+  }, "by Fajar Afandi"))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 8
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      background: "#F3F4F6",
+      borderRadius: 10,
+      padding: 3,
+      gap: 2
+    }
+  }, [["BK", true], ["Segar", false]].map(([lbl, val]) => /*#__PURE__*/React.createElement("button", {
+    key: lbl,
+    onClick: () => setDmBase(val),
+    style: {
+      padding: "4px 11px",
+      borderRadius: 8,
+      border: "none",
+      background: dmBase === val ? T.card : "transparent",
+      color: dmBase === val ? T.text : T.muted,
+      fontSize: 12,
+      fontWeight: dmBase === val ? 600 : 400,
+      cursor: "pointer",
+      fontFamily: T.font,
+      boxShadow: dmBase === val ? T.shadow.sm : "none",
+      transition: "all 0.15s ease"
+    }
+  }, lbl))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.primaryLight,
+      color: T.primary,
+      fontSize: 12,
+      fontWeight: 600,
+      padding: "4px 10px",
+      borderRadius: 20,
+      letterSpacing: 0.1
+    }
+  }, selIds.size, " bahan")))), /*#__PURE__*/React.createElement("main", {
+    style: {
+      flex: 1,
+      overflow: "hidden",
+      width: "100%"
+    }
+  }, tab === "library" && /*#__PURE__*/React.createElement(LibraryTab, {
+    feedLib: feedLib,
+    libCat: libCat,
+    setLibCat: setLibCat,
+    libQ: libQ,
+    setLibQ: setLibQ,
+    selIds: selIds,
+    toggle: toggleIng,
+    onEdit: ing => setEditIng({
+      ...ing
+    }),
+    onAdd: () => setEditIng({
+      ...BLANK,
+      _isNew: true
+    })
+  }), tab === "formula" && /*#__PURE__*/React.createElement(FormulaTab, {
+    feedLib: feedLib,
+    selIds: selIds,
+    bounds: bounds,
+    toggle: toggleIng,
+    updBound: updBound
+  }), tab === "target" && /*#__PURE__*/React.createElement(TargetTab, {
+    nutReqs: nutReqs,
+    animalId: animalId,
+    phaseId: phaseId,
+    changeAnimal: changeAnimal,
+    changePhase: changePhase,
+    updNut: updNut,
+    onAutoPilot: handleAutoPilot,
+    autoPilotResult: autoPilotResult,
+    feedLib: feedLib
+  }), tab === "hasil" && /*#__PURE__*/React.createElement(HasilTab, {
+    result: result,
+    nutReqs: nutReqs,
+    running: running,
+    onRun: runOpt,
+    selCount: selIds.size,
+    dmBase: dmBase,
+    animalId: animalId,
+    phaseId: phaseId,
+    selIngs: selIngs,
+    bounds: bounds,
+    feedLib: feedLib
+  })), /*#__PURE__*/React.createElement("nav", {
+    style: {
+      background: T.card,
+      borderTop: "1px solid " + T.border,
+      display: "flex",
+      alignItems: "center",
+      height: 64,
+      flexShrink: 0,
+      paddingBottom: "env(safe-area-inset-bottom,0px)",
+      boxShadow: "0 -1px 0 " + T.border
+    }
+  }, NAV.map(({
+    id,
+    label,
+    Icon
+  }) => {
+    const active = tab === id;
+    return /*#__PURE__*/React.createElement("button", {
+      key: id,
+      onClick: () => setTab(id),
+      style: {
+        flex: 1,
+        background: "none",
+        border: "none",
+        cursor: "pointer",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 4,
+        padding: "8px 0",
+        color: active ? T.primary : T.muted,
+        fontFamily: T.font,
+        transition: "color 0.15s ease",
+        position: "relative"
+      }
+    }, /*#__PURE__*/React.createElement(Icon, {
+      size: 22,
+      active: active
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 10,
+        fontWeight: active ? 600 : 400,
+        letterSpacing: 0.1
+      }
+    }, label), active && /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "absolute",
+        bottom: 0,
+        left: "30%",
+        right: "30%",
+        height: 3,
+        background: T.primary,
+        borderRadius: "3px 3px 0 0"
+      }
+    }));
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: "0 14px",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: runOpt,
+    disabled: running || selIds.size < 2,
+    onMouseEnter: e => {
+      if (!running && selIds.size >= 2) e.currentTarget.style.background = T.primaryDark;
+    },
+    onMouseLeave: e => {
+      e.currentTarget.style.background = selIds.size < 2 ? "#D1D5DB" : T.primary;
+    },
+    style: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      background: selIds.size < 2 ? "#D1D5DB" : T.primary,
+      border: "none",
+      color: "#fff",
+      cursor: selIds.size < 2 ? "not-allowed" : "pointer",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      boxShadow: selIds.size >= 2 ? "0 4px 12px rgba(47,107,63,0.35)" : "none",
+      transition: "all 0.2s ease"
+    }
+  }, /*#__PURE__*/React.createElement(IconPlay, {
+    size: 18
+  })))), editIng && /*#__PURE__*/React.createElement(EditModal, {
+    ing: editIng,
+    onChange: setEditIng,
+    onSave: saveIng,
+    onDelete: deleteIng,
+    onClose: () => setEditIng(null)
+  }));
+}
+
+// ─────────────────────────────────────────────
+// LIBRARY TAB
+// ─────────────────────────────────────────────
+function LibraryTab({
+  feedLib,
+  libCat,
+  setLibCat,
+  libQ,
+  setLibQ,
+  selIds,
+  toggle,
+  onEdit,
+  onAdd
+}) {
+  const filtered = feedLib.filter(f => (libCat === "all" || f.cat === libCat) && (f.name.toLowerCase().includes(libQ.toLowerCase()) || f.code.toLowerCase().includes(libQ.toLowerCase())));
+  const [hoverId, setHoverId] = useState(null);
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.card,
+      padding: "12px 16px 10px",
+      flexShrink: 0,
+      borderBottom: "1px solid " + T.border
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 8,
+      marginBottom: 10
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      position: "relative"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      position: "absolute",
+      left: 12,
+      top: "50%",
+      transform: "translateY(-50%)",
+      color: T.muted,
+      display: "flex",
+      alignItems: "center"
+    }
+  }, /*#__PURE__*/React.createElement(IconSearch, {
+    size: 15
+  })), /*#__PURE__*/React.createElement("input", {
+    value: libQ,
+    onChange: e => setLibQ(e.target.value),
+    placeholder: "Cari bahan pakan...",
+    style: {
+      width: "100%",
+      height: 40,
+      paddingLeft: 36,
+      paddingRight: 12,
+      background: "#F9FAFB",
+      border: "1px solid " + T.border,
+      borderRadius: T.radius.md,
+      fontSize: 13,
+      color: T.text,
+      fontFamily: T.font,
+      outline: "none",
+      transition: "border-color 0.15s, box-shadow 0.15s",
+      boxSizing: "border-box"
+    },
+    onFocus: e => {
+      e.target.style.borderColor = T.primary;
+      e.target.style.boxShadow = "0 0 0 3px rgba(47,107,63,0.1)";
+      e.target.style.background = T.card;
+    },
+    onBlur: e => {
+      e.target.style.borderColor = T.border;
+      e.target.style.boxShadow = "none";
+      e.target.style.background = "#F9FAFB";
+    }
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: onAdd,
+    style: {
+      height: 40,
+      padding: "0 14px",
+      background: T.primary,
+      border: "none",
+      borderRadius: T.radius.md,
+      color: "#fff",
+      fontSize: 13,
+      fontWeight: 600,
+      cursor: "pointer",
+      display: "flex",
+      alignItems: "center",
+      gap: 6,
+      fontFamily: T.font,
+      flexShrink: 0,
+      transition: "background 0.15s"
+    },
+    onMouseEnter: e => e.currentTarget.style.background = T.primaryDark,
+    onMouseLeave: e => e.currentTarget.style.background = T.primary
+  }, /*#__PURE__*/React.createElement(IconPlus, {
+    size: 14
+  }), " Tambah")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 5,
+      overflowX: "auto",
+      scrollbarWidth: "none",
+      paddingBottom: 2
+    }
+  }, [["all", "Semua"], ["energy", "Energi"], ["protein", "Protein"], ["roughage", "Hijauan"], ["additive", "Aditif"]].map(([k, l]) => {
+    const active = libCat === k;
+    const ac = k === "all" ? T.primary : CAT[k]?.dot || T.primary;
+    return /*#__PURE__*/React.createElement("button", {
+      key: k,
+      onClick: () => setLibCat(k),
+      style: {
+        flexShrink: 0,
+        padding: "5px 12px",
+        borderRadius: 20,
+        border: `1.5px solid ${active ? ac : T.border}`,
+        background: active ? ac + "18" : T.card,
+        color: active ? ac : T.textSec,
+        fontSize: 12,
+        fontWeight: active ? 600 : 400,
+        cursor: "pointer",
+        fontFamily: T.font,
+        transition: "all 0.15s ease",
+        whiteSpace: "nowrap"
+      }
+    }, l);
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "12px 16px 80px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: T.muted,
+      marginBottom: 10
+    }
+  }, filtered.length, " bahan pakan tersedia"), filtered.map(ing => {
+    const cat = CAT[ing.cat];
+    const sel = selIds.has(ing.id);
+    const hov = hoverId === ing.id;
+    return /*#__PURE__*/React.createElement("div", {
+      key: ing.id,
+      style: {
+        background: T.card,
+        borderRadius: T.radius.lg,
+        border: `1.5px solid ${sel ? cat.dot + "66" : hov ? T.border : T.border}`,
+        marginBottom: 8,
+        overflow: "hidden",
+        boxShadow: hov ? T.shadow.md : T.shadow.sm,
+        transition: "all 0.15s ease",
+        transform: hov ? "translateY(-1px)" : "none"
+      },
+      onMouseEnter: () => setHoverId(ing.id),
+      onMouseLeave: () => setHoverId(null)
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        padding: "12px 14px",
+        gap: 12,
+        cursor: "pointer"
+      },
+      onClick: () => toggle(ing.id)
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 4,
+        alignSelf: "stretch",
+        minHeight: 36,
+        background: sel ? cat.dot : "#E5E7EB",
+        borderRadius: 2,
+        flexShrink: 0,
+        transition: "background 0.15s"
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 14,
+        color: T.text,
+        fontWeight: 600,
+        marginBottom: 3,
+        lineHeight: 1.3
+      }
+    }, ing.name), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 6,
+        alignItems: "center",
+        flexWrap: "wrap"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 11,
+        background: cat.bg,
+        color: cat.color,
+        padding: "1px 7px",
+        borderRadius: 5,
+        fontWeight: 600,
+        letterSpacing: 0.1
+      }
+    }, cat.label), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 11,
+        color: T.muted
+      }
+    }, "DM ", ing.dm, "%"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 11,
+        color: T.muted
+      }
+    }, "Rp", ing.price.toLocaleString(), "/kg"))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 24,
+        height: 24,
+        borderRadius: 7,
+        border: `2px solid ${sel ? cat.dot : T.border}`,
+        background: sel ? cat.dot : T.card,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        transition: "all 0.15s ease"
+      }
+    }, sel && /*#__PURE__*/React.createElement(IconCheck, {
+      size: 13
+    }))), sel && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        borderTop: "1px solid " + T.borderLight
+      }
+    }, [["CP", ing.cp, "%"], ["TDN", ing.tdn, "%"], ["ME", ing.me, "Mc"], ["Ca", ing.ca, "%"]].map(([l, v], i, arr) => /*#__PURE__*/React.createElement("div", {
+      key: l,
+      style: {
+        flex: 1,
+        textAlign: "center",
+        padding: "8px 4px",
+        borderRight: i < arr.length - 1 ? "1px solid " + T.borderLight : "none"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        marginBottom: 2
+      }
+    }, l), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 600,
+        color: cat.dot
+      }
+    }, (v || 0).toFixed(1)))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 1,
+        background: T.borderLight
+      }
+    }), /*#__PURE__*/React.createElement("button", {
+      onClick: () => onEdit(ing),
+      style: {
+        padding: "8px 14px",
+        background: "none",
+        border: "none",
+        color: T.muted,
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        transition: "color 0.15s"
+      },
+      onMouseEnter: e => e.currentTarget.style.color = T.text,
+      onMouseLeave: e => e.currentTarget.style.color = T.muted
+    }, /*#__PURE__*/React.createElement(IconEdit, {
+      size: 14
+    }))));
+  }), filtered.length === 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      padding: "48px 24px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 48,
+      height: 48,
+      borderRadius: 12,
+      background: T.primaryLight,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      margin: "0 auto 12px"
+    }
+  }, /*#__PURE__*/React.createElement(IconSearch, {
+    size: 22,
+    color: T.primary
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 14,
+      color: T.textSec,
+      lineHeight: 1.7
+    }
+  }, "Tidak ada bahan pakan", /*#__PURE__*/React.createElement("br", null), "yang cocok dengan pencarian."))));
+}
+
+// ─────────────────────────────────────────────
+// FORMULA TAB
+// ─────────────────────────────────────────────
+function FormulaTab({
+  feedLib,
+  selIds,
+  bounds,
+  toggle,
+  updBound
+}) {
+  const sel = feedLib.filter(f => selIds.has(f.id));
+  const unsel = feedLib.filter(f => !selIds.has(f.id));
+  const totalMin = sel.reduce((s, f) => s + (bounds[f.id]?.min || 0), 0);
+  const over = totalMin > 100;
+  const near = totalMin > 80 && !over;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.card,
+      padding: "10px 16px",
+      flexShrink: 0,
+      borderBottom: "1px solid " + T.border
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      background: over ? T.dangerBg : near ? T.warnBg : T.bg,
+      border: `1px solid ${over ? "#FCA5A5" : near ? "#FCD34D" : T.border}`,
+      borderRadius: T.radius.md,
+      padding: "8px 14px"
+    }
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: over ? T.danger : near ? T.warn : T.textSec,
+      fontWeight: 500
+    }
+  }, "Total minimum inklusi"), over && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: T.danger,
+      marginTop: 1
+    }
+  }, "Melebihi 100% — kurangi batas minimum")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 18,
+      fontWeight: 700,
+      color: over ? T.danger : near ? T.warn : T.primary
+    }
+  }, totalMin.toFixed(1), "%"))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "12px 16px 80px"
+    }
+  }, sel.length === 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      padding: "48px 24px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 48,
+      height: 48,
+      borderRadius: 12,
+      background: T.primaryLight,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      margin: "0 auto 12px"
+    }
+  }, /*#__PURE__*/React.createElement(IconFormula, {
+    size: 22,
+    color: T.primary
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 14,
+      fontWeight: 600,
+      color: T.text,
+      marginBottom: 6
+    }
+  }, "Belum ada bahan dipilih"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: T.textSec
+    }
+  }, "Buka tab Library untuk memilih bahan pakan.")), sel.map(ing => {
+    const cat = CAT[ing.cat];
+    const b = bounds[ing.id] || {
+      min: 0,
+      max: 100
+    };
+    const cpkgBK = (ing.price / (ing.dm / 100)).toFixed(0);
+    return /*#__PURE__*/React.createElement(Card, {
+      key: ing.id,
+      style: {
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 10,
+        marginBottom: 12
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 4,
+        height: 40,
+        background: cat.dot,
+        borderRadius: 2,
+        flexShrink: 0,
+        marginTop: 2
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 14,
+        fontWeight: 600,
+        color: T.text,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }
+    }, ing.name), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 12,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, "Rp", cpkgBK, "/kg BK \xA0·\xA0", /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: cat.dot,
+        fontWeight: 500
+      }
+    }, cat.label))), /*#__PURE__*/React.createElement("button", {
+      onClick: () => toggle(ing.id),
+      style: {
+        width: 28,
+        height: 28,
+        borderRadius: 8,
+        background: "#F3F4F6",
+        border: "1px solid " + T.border,
+        color: T.muted,
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        transition: "all 0.15s"
+      },
+      onMouseEnter: e => {
+        e.currentTarget.style.background = T.dangerBg;
+        e.currentTarget.style.color = T.danger;
+      },
+      onMouseLeave: e => {
+        e.currentTarget.style.background = "#F3F4F6";
+        e.currentTarget.style.color = T.muted;
+      }
+    }, /*#__PURE__*/React.createElement(IconX, {
+      size: 13
+    }))), [["Min", "min", 0, b.max], ["Max", "max", b.min, 100]].map(([lbl, type, lo, hi]) => /*#__PURE__*/React.createElement("div", {
+      key: type,
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        marginBottom: 8
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        width: 28,
+        fontSize: 12,
+        color: T.textSec,
+        fontWeight: 500,
+        flexShrink: 0,
+        textAlign: "right"
+      }
+    }, lbl), /*#__PURE__*/React.createElement("input", {
+      type: "range",
+      min: lo,
+      max: hi,
+      step: 0.5,
+      value: b[type],
+      onChange: e => updBound(ing.id, type, e.target.value),
+      style: {
+        flex: 1,
+        accentColor: cat.dot,
+        cursor: "pointer",
+        height: 4,
+        minWidth: 0,
+        width: 0
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        flexShrink: 0
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "number",
+      min: lo,
+      max: hi,
+      step: 0.5,
+      value: b[type],
+      onChange: e => updBound(ing.id, type, e.target.value),
+      style: {
+        width: 46,
+        height: 32,
+        background: "#F9FAFB",
+        border: `1.5px solid ${cat.dot}55`,
+        borderRadius: 8,
+        padding: "0 6px",
+        color: T.text,
+        fontSize: 13,
+        fontWeight: 600,
+        textAlign: "center",
+        outline: "none",
+        fontFamily: T.font,
+        boxSizing: "border-box"
+      },
+      onFocus: e => {
+        e.target.style.borderColor = cat.dot;
+        e.target.style.boxShadow = "0 0 0 3px " + cat.dot + "22";
+      },
+      onBlur: e => {
+        e.target.style.borderColor = cat.dot + "55";
+        e.target.style.boxShadow = "none";
+      }
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 12,
+        color: T.muted
+      }
+    }, "%")))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        height: 4,
+        background: "#F3F4F6",
+        borderRadius: 2,
+        position: "relative",
+        overflow: "hidden",
+        marginTop: 4
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "absolute",
+        left: b.min + "%",
+        right: 100 - b.max + "%",
+        height: "100%",
+        background: cat.dot + "44",
+        borderRadius: 2,
+        transition: "left 0.1s,right 0.1s"
+      }
+    })));
+  }), unsel.length > 0 && sel.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginTop: 8,
+      marginBottom: 8
+    }
+  }, "Tidak aktif — ketuk untuk tambahkan"), unsel.map(ing => {
+    const cat = CAT[ing.cat];
+    const [hov, setHov] = useState(false);
+    return /*#__PURE__*/React.createElement("div", {
+      key: ing.id,
+      onClick: () => toggle(ing.id),
+      style: {
+        background: hov ? T.bg : T.card,
+        borderRadius: T.radius.md,
+        border: "1px solid " + T.border,
+        marginBottom: 6,
+        padding: "10px 14px",
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        opacity: 0.55,
+        transition: "all 0.15s"
+      },
+      onMouseEnter: () => setHov(true),
+      onMouseLeave: () => setHov(false)
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 3,
+        height: 24,
+        background: cat.dot,
+        borderRadius: 2,
+        flexShrink: 0
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        color: T.text,
+        fontWeight: 500,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }
+    }, ing.name), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: T.muted
+      }
+    }, ing.code, " · ", cat.label)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 24,
+        height: 24,
+        borderRadius: 8,
+        background: T.primaryLight,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: T.primary,
+        fontSize: 16,
+        fontWeight: 700,
+        lineHeight: 1
+      }
+    }, "+")));
+  }))));
+}
+
+// ─────────────────────────────────────────────
+// TARGET TAB
+// ─────────────────────────────────────────────
+function TargetTab({
+  nutReqs,
+  animalId,
+  phaseId,
+  changeAnimal,
+  changePhase,
+  updNut,
+  onAutoPilot,
+  autoPilotResult,
+  feedLib
+}) {
+  const curAnimal = ANIMALS[animalId];
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.card,
+      padding: "12px 16px 10px",
+      flexShrink: 0,
+      borderBottom: "1px solid " + T.border
+    }
+  }, /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 8
+    }
+  }, "Jenis Ternak"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "repeat(4,1fr)",
+      gap: 6,
+      marginBottom: 12
+    }
+  }, Object.entries(ANIMALS).map(([k, a]) => {
+    const active = animalId === k;
+    return /*#__PURE__*/React.createElement("button", {
+      key: k,
+      onClick: () => changeAnimal(k),
+      style: {
+        padding: "8px 4px",
+        borderRadius: T.radius.md,
+        border: `1.5px solid ${active ? T.primary : T.border}`,
+        background: active ? T.primaryLight : T.card,
+        cursor: "pointer",
+        textAlign: "center",
+        transition: "all 0.15s ease",
+        fontFamily: T.font
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 20,
+        lineHeight: 1,
+        marginBottom: 3
+      }
+    }, a.icon), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 9.5,
+        fontWeight: active ? 700 : 400,
+        color: active ? T.primary : T.textSec,
+        lineHeight: 1.2,
+        letterSpacing: 0.1
+      }
+    }, a.label));
+  })), /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 8
+    }
+  }, "Fase / Periode"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 6,
+      overflowX: "auto",
+      scrollbarWidth: "none",
+      paddingBottom: 2
+    }
+  }, curAnimal?.phases.map(ph => {
+    const active = phaseId === ph.id;
+    return /*#__PURE__*/React.createElement("button", {
+      key: ph.id,
+      onClick: () => changePhase(ph.id),
+      style: {
+        flexShrink: 0,
+        padding: "7px 12px",
+        borderRadius: T.radius.md,
+        border: `1.5px solid ${active ? T.primary : T.border}`,
+        background: active ? T.primaryLight : T.card,
+        cursor: "pointer",
+        textAlign: "left",
+        minWidth: 80,
+        fontFamily: T.font,
+        transition: "all 0.15s ease"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 12,
+        fontWeight: active ? 700 : 500,
+        color: active ? T.primary : T.text,
+        whiteSpace: "nowrap",
+        lineHeight: 1.3
+      }
+    }, ph.label), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        whiteSpace: "nowrap",
+        marginTop: 1
+      }
+    }, ph.sub));
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "12px 16px 80px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: T.muted,
+      marginBottom: 12,
+      padding: "8px 12px",
+      background: "#F3F4F6",
+      borderRadius: T.radius.sm,
+      lineHeight: 1.5
+    }
+  }, "Referensi: NRC 2007–2016 · Aktifkan nutrisi yang ingin dikontrol oleh optimizer"), ["Proksimat", "Energi", "Mineral", "Serat"].map(grp => {
+    const group = nutReqs.filter(n => n.group === grp);
+    if (!group.length) return null;
+    return /*#__PURE__*/React.createElement("div", {
+      key: grp,
+      style: {
+        marginBottom: 16
+      }
+    }, /*#__PURE__*/React.createElement(SectionLabel, null, grp), group.map((nr, idx) => /*#__PURE__*/React.createElement(Card, {
+      key: nr.key,
+      style: {
+        marginBottom: 8,
+        borderColor: nr.active ? nr.color + "33" : T.border,
+        transition: "border-color 0.2s"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        marginBottom: nr.active ? 12 : 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 4,
+        height: 32,
+        background: nr.active ? nr.color : "#D1D5DB",
+        borderRadius: 2,
+        flexShrink: 0,
+        transition: "background 0.2s"
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 500,
+        color: nr.active ? T.text : T.muted,
+        transition: "color 0.2s"
+      }
+    }, nr.label), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, nr.unit)), /*#__PURE__*/React.createElement(Toggle, {
+      on: nr.active,
+      color: nr.color,
+      onChange: () => updNut(nr.key, "active", !nr.active)
+    })), nr.active && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 14,
+        marginTop: 2
+      }
+    }, [["Min", "min"], ["Max", "max"]].map(([lbl, f], idx) => /*#__PURE__*/React.createElement(React.Fragment, {
+      key: f
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        background: "#F9FAFB",
+        border: "1px solid " + T.border,
+        borderRadius: 8,
+        padding: "4px 8px",
+        flex: "0 0 auto",
+        transition: "border-color 0.15s,box-shadow 0.15s"
+      },
+      onFocusCapture: e => {
+        e.currentTarget.style.borderColor = nr.color;
+        e.currentTarget.style.boxShadow = "0 0 0 2px " + nr.color + "22";
+      },
+      onBlurCapture: e => {
+        e.currentTarget.style.borderColor = T.border;
+        e.currentTarget.style.boxShadow = "none";
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        fontWeight: 600,
+        flexShrink: 0,
+        letterSpacing: 0.2
+      }
+    }, lbl), /*#__PURE__*/React.createElement("input", {
+      type: "number",
+      step: "0.1",
+      value: nr[f] != null ? nr[f] : "",
+      placeholder: "—",
+      onChange: e => updNut(nr.key, f, e.target.value),
+      style: {
+        width: 44,
+        background: "none",
+        border: "none",
+        color: nr.color,
+        fontSize: 13,
+        fontWeight: 700,
+        outline: "none",
+        textAlign: "center",
+        fontFamily: T.font,
+        padding: 0
+      }
+    })), idx === 0 && /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 11,
+        color: "#D1D5DB",
+        flexShrink: 0
+      }
+    }, "—")))))));
+  })));
+}
+
+// ─────────────────────────────────────────────
+// DIAGNOSTIC VIEW
+// ─────────────────────────────────────────────
+function DiagnosticView({
+  selIngs,
+  bounds,
+  nutReqs,
+  onRun,
+  feedLib,
+  animalId,
+  phaseId
+}) {
+  const diag = useMemo(() => analyzeInfeasibility(selIngs, bounds, nutReqs, feedLib, animalId, phaseId), [selIngs, bounds, nutReqs]);
+  const failCount = diag.comparisons.filter(c => c.status === "fail").length;
+  const warnCount = diag.comparisons.filter(c => c.status === "warn").length;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.danger,
+      padding: "14px 20px",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 12
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      background: "rgba(255,255,255,0.15)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("svg", {
+    width: "18",
+    height: "18",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "#fff",
+    strokeWidth: "2.5",
+    strokeLinecap: "round",
+    strokeLinejoin: "round"
+  }, /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "10"
+  }), /*#__PURE__*/React.createElement("line", {
+    x1: "12",
+    y1: "8",
+    x2: "12",
+    y2: "12"
+  }), /*#__PURE__*/React.createElement("line", {
+    x1: "12",
+    y1: "16",
+    x2: "12.01",
+    y2: "16"
+  }))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 15,
+      fontWeight: 700,
+      color: "#fff",
+      marginBottom: 2
+    }
+  }, "Formulasi Tidak Terpenuhi"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: "rgba(255,255,255,0.75)"
+    }
+  }, failCount > 0 ? `${failCount} nutrisi gagal memenuhi target` : warnCount > 0 ? `${warnCount} parameter di batas kritis` : "Constraint terlalu ketat — lihat saran perbaikan")))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "16px 16px 80px"
+    }
+  }, diag.comparisons.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 10
+    }
+  }, "Status Nutrisi"), /*#__PURE__*/React.createElement(Card, {
+    noPad: true,
+    style: {
+      marginBottom: 16,
+      overflow: "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "1fr 72px 80px 32px",
+      background: "#F9FAFB",
+      padding: "8px 14px",
+      borderBottom: "1px solid " + T.border
+    }
+  }, ["Parameter", "Target", "Kondisi", ""].map((h, i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.muted,
+      textAlign: i > 0 ? "center" : "left",
+      letterSpacing: 0.3
+    }
+  }, h))), [...diag.comparisons].sort((a, b) => {
+    const o = {
+      fail: 0,
+      warn: 1,
+      ok: 2
+    };
+    return o[a.status] - o[b.status];
+  }).map((c, i, arr) => {
+    const fail = c.status === "fail",
+      warn = c.status === "warn";
+    const sc = fail ? T.danger : warn ? T.warn : T.success;
+    const bg = fail ? T.dangerBg : warn ? T.warnBg : "#fff";
+    const icon = fail ? "✕" : warn ? "!" : "✓";
+    const iconBg = fail ? T.danger : warn ? T.warn : T.success;
+    const tgt = c.target;
+    const poss = parseFloat(c.possible);
+    let badge = "";
+    if (fail) {
+      var possNum = parseFloat(c.possible);
+      var tgtStr  = c.target;
+      var tgtMin  = null;
+      var tgtMax  = null;
+      if (tgtStr.includes("–")) {
+        var tgtParts = tgtStr.split("–");
+        tgtMin = parseFloat(tgtParts[0]);
+        tgtMax = parseFloat(tgtParts[1]);
+      } else if (tgtStr.startsWith("≥")) {
+        tgtMin = parseFloat(tgtStr.slice(1));
+      } else if (tgtStr.startsWith("≤")) {
+        tgtMax = parseFloat(tgtStr.slice(1));
+      }
+      if (tgtMin != null && possNum < tgtMin) {
+        badge = "Terlalu Rendah (−" + (tgtMin - possNum).toFixed(1) + ")";
+      } else if (tgtMax != null && possNum > tgtMax) {
+        badge = "Terlalu Tinggi (+" + (possNum - tgtMax).toFixed(1) + ")";
+      } else {
+        badge = "Tidak Terpenuhi";
+      }
+    } else if (warn) {
+      badge = c.tipis || "Batas Tipis";
+    }
+    return /*#__PURE__*/React.createElement("div", {
+      key: i,
+      style: {
+        display: "grid",
+        gridTemplateColumns: "1fr 72px 80px 32px",
+        padding: "10px 14px",
+        background: bg,
+        borderBottom: i < arr.length - 1 ? "1px solid " + T.border : "none",
+        alignItems: "center",
+        gap: 4
+      }
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 500,
+        color: T.text,
+        lineHeight: 1.3
+      }
+    }, c.label.replace(/ \(.+\)/, "")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, c.unit)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "center",
+        fontSize: 12,
+        color: T.textSec,
+        fontWeight: 500
+      }
+    }, c.target), /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "center"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 700,
+        color: sc,
+        lineHeight: 1.2
+      }
+    }, c.possible), badge && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 9,
+        fontWeight: 700,
+        color: sc,
+        marginTop: 2,
+        letterSpacing: 0.3
+      }
+    }, badge)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "center"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        background: iconBg,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 10,
+        color: "#fff",
+        fontWeight: 800,
+        lineHeight: 1
+      }
+    }, icon))));
+  }))), diag.suggestions.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 10
+    }
+  }, "Yang Perlu Dilakukan"), /*#__PURE__*/React.createElement(Card, {
+    noPad: true,
+    style: {
+      marginBottom: 16,
+      overflow: "hidden"
+    }
+  }, diag.suggestions.map((s, i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      display: "flex",
+      gap: 12,
+      alignItems: "flex-start",
+      padding: "12px 14px",
+      borderBottom: i < diag.suggestions.length - 1 ? "1px solid " + T.border : "none"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      background: T.primaryLight,
+      color: T.primary,
+      fontSize: 11,
+      fontWeight: 700,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      marginTop: 1
+    }
+  }, i + 1), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: T.text,
+      lineHeight: 1.65,
+      flex: 1
+    }
+  }, s))))), /*#__PURE__*/React.createElement(PrimaryBtn, {
+    onClick: onRun,
+    fullWidth: true,
+    style: {
+      height: 46
+    }
+  }, "Hitung Ulang")));
+}
+
+// ─────────────────────────────────────────────
+// HASIL TAB
+// ─────────────────────────────────────────────
+// ─────────────────────────────────────────────
+
+function HasilTab({
+  result,
+  nutReqs,
+  running,
+  onRun,
+  selCount,
+  dmBase,
+  animalId,
+  phaseId,
+  selIngs,
+  bounds,
+  feedLib
+}) {
+  if (running) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        height: "100%",
+        gap: 14,
+        padding: 24
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 52,
+        height: 52,
+        borderRadius: 16,
+        background: T.primaryLight,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center"
+      }
+    }, /*#__PURE__*/React.createElement(IconLeaf, {
+      size: 26,
+      color: T.primary
+    })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 15,
+        fontWeight: 600,
+        color: T.text,
+        textAlign: "center",
+        marginBottom: 4
+      }
+    }, "Menjalankan Optimasi..."), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        color: T.muted,
+        textAlign: "center"
+      }
+    }, "Linear Programming · Simplex Method")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 200,
+        height: 3,
+        background: "#E5E7EB",
+        borderRadius: 2,
+        overflow: "hidden"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: "60%",
+        height: "100%",
+        background: T.primary,
+        borderRadius: 2,
+        animation: "progress 1.2s ease-in-out infinite",
+        transformOrigin: "left"
+      }
+    })), /*#__PURE__*/React.createElement("style", null, `@keyframes progress{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}`));
+  }
+  if (!result) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        height: "100%",
+        padding: "24px 32px",
+        textAlign: "center"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 64,
+        height: 64,
+        borderRadius: 20,
+        background: T.primaryLight,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        marginBottom: 16
+      }
+    }, /*#__PURE__*/React.createElement(IconChart, {
+      size: 30,
+      color: T.primary
+    })), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 18,
+        fontWeight: 700,
+        color: T.text,
+        marginBottom: 8,
+        letterSpacing: -0.3
+      }
+    }, "Siap Diformulasi"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        color: T.textSec,
+        lineHeight: 1.8,
+        marginBottom: 28,
+        maxWidth: 260
+      }
+    }, selCount < 2 ? "Pilih minimal 2 bahan pakan di tab Formula untuk memulai optimasi." : `${selCount} bahan dipilih. Tekan tombol ▶ atau hitung formulasi di bawah.`), /*#__PURE__*/React.createElement(PrimaryBtn, {
+      onClick: onRun,
+      disabled: selCount < 2
+    }, /*#__PURE__*/React.createElement(IconPlay, {
+      size: 15
+    }), " Hitung Formulasi"));
+  }
+  if (result.status !== "optimal") {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        height: "100%"
+      }
+    }, /*#__PURE__*/React.createElement(DiagnosticView, {
+      selIngs: selIngs || [],
+      bounds: bounds || {},
+      nutReqs: nutReqs,
+      onRun: onRun,
+      feedLib: feedLib,
+      animalId: animalId,
+      phaseId: phaseId
+    }));
+  }
+  const {
+    inclusions,
+    nutLvls,
+    costDM
+  } = result;
+  const displayPct = ing => dmBase ? ing.pctDM : ing.pctAF;
+  const activeNutRows = nutReqs.filter(nr => nr.active && (nr.min != null || nr.max != null));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      height: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.primary,
+      padding: "16px 20px",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "flex-end",
+      marginBottom: 12
+    }
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: "rgba(255,255,255,0.7)",
+      marginBottom: 3,
+      letterSpacing: 0.3
+    }
+  }, "BIAYA RANSUM / KG BK"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 26,
+      fontWeight: 700,
+      color: "#fff",
+      letterSpacing: -0.5,
+      lineHeight: 1
+    }
+  }, "Rp ", costDM.toLocaleString("id", {
+    maximumFractionDigits: 0
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "right"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: "rgba(255,255,255,0.7)",
+      marginBottom: 3,
+      letterSpacing: 0.3
+    }
+  }, "PER TON BK"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 17,
+      fontWeight: 700,
+      color: "rgba(255,255,255,0.9)"
+    }
+  }, "Rp ", (costDM * 1000).toLocaleString("id", {
+    maximumFractionDigits: 0
+  })))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 6,
+      marginBottom: 12
+    }
+  }, [[`${inclusions.length} bahan aktif`], [`Basis ${dmBase ? "BK" : "As-Fed"}`]].map(([txt], i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      background: "rgba(255,255,255,0.15)",
+      padding: "4px 10px",
+      borderRadius: 20,
+      fontSize: 11,
+      color: "rgba(255,255,255,0.9)",
+      fontWeight: 500
+    }
+  }, txt))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: 6,
+      borderRadius: 3,
+      overflow: "hidden",
+      display: "flex",
+      background: "rgba(255,255,255,0.15)"
+    }
+  }, inclusions.map(ing => /*#__PURE__*/React.createElement("div", {
+    key: ing.id,
+    title: `${ing.name}: ${ing.pctDM.toFixed(1)}%`,
+    style: {
+      width: ing.pctDM + "%",
+      background: CAT[ing.cat].dot,
+      transition: "width 0.3s ease"
+    }
+  }))), /*#__PURE__*/React.createElement("button", {
+    onClick: () => printPDF(result, nutReqs, animalId, phaseId, dmBase),
+    style: {
+      marginTop: 10,
+      width: "100%",
+      padding: "8px",
+      background: "rgba(255,255,255,0.12)",
+      border: "1px solid rgba(255,255,255,0.2)",
+      borderRadius: 8,
+      color: "rgba(255,255,255,0.9)",
+      fontSize: 12,
+      fontWeight: 600,
+      cursor: "pointer",
+      fontFamily: T.font,
+      letterSpacing: 0.2,
+      transition: "background 0.15s"
+    },
+    onMouseEnter: e => e.currentTarget.style.background = "rgba(255,255,255,0.2)",
+    onMouseLeave: e => e.currentTarget.style.background = "rgba(255,255,255,0.12)"
+  }, "⬇ Download Hasil Formulasi (PDF)")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "16px 16px 80px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10
+    }
+  }, /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 0
+    }
+  }, "Komposisi Ransum (", dmBase ? "% BK" : "% As-Fed", ")"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: T.muted,
+      background: "#F3F4F6",
+      padding: "3px 9px",
+      borderRadius: 6,
+      border: "1px solid " + T.border
+    }
+  }, dmBase ? "Basis BK" : "Basis Segar")), /*#__PURE__*/React.createElement(Card, {
+    noPad: true,
+    style: {
+      marginBottom: 16,
+      overflow: "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "1fr 54px 80px",
+      background: "#F9FAFB",
+      padding: "8px 14px",
+      borderBottom: "1px solid " + T.border
+    }
+  }, ["Bahan Pakan", "% inkl", "Biaya/kg BK"].map((h, i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.muted,
+      textAlign: i > 0 ? "right" : "left",
+      letterSpacing: 0.3
+    }
+  }, h))), inclusions.map((ing, i) => {
+    const cat = CAT[ing.cat];
+    const pct = displayPct(ing);
+    const even = i % 2 === 0;
+    return /*#__PURE__*/React.createElement("div", {
+      key: ing.id,
+      style: {
+        display: "grid",
+        gridTemplateColumns: "1fr 54px 80px",
+        padding: "10px 14px",
+        background: even ? "#fff" : "#FAFAFA",
+        borderBottom: i < inclusions.length - 1 ? "1px solid " + T.border : "none",
+        alignItems: "center"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        width: 3,
+        height: 28,
+        background: cat.dot,
+        borderRadius: 2,
+        flexShrink: 0
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 500,
+        color: T.text,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }
+    }, ing.name), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, cat.label, !dmBase && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: T.muted
+      }
+    }, " · BK: ", ing.pctDM.toFixed(1), "%")))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "right",
+        fontSize: 14,
+        fontWeight: 700,
+        color: cat.dot
+      }
+    }, pct.toFixed(1)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "right",
+        fontSize: 12,
+        color: T.textSec
+      }
+    }, "Rp ", ing.costContrib.toLocaleString("id", {
+      maximumFractionDigits: 0
+    })));
+  })), /*#__PURE__*/React.createElement(SectionLabel, {
+    style: {
+      marginBottom: 10
+    }
+  }, "Status Nutrisi (Basis BK)"), /*#__PURE__*/React.createElement(Card, {
+    noPad: true,
+    style: {
+      marginBottom: 16,
+      overflow: "hidden"
+    }
+  }, activeNutRows.map((nr, i) => {
+    const val = nutLvls[nr.key] || 0;
+    const low = nr.min != null && val < nr.min - 0.001;
+    const high = nr.max != null && val > nr.max + 0.001;
+    const ok = !low && !high;
+    const sc = ok ? T.success : T.danger;
+    const status = ok ? "ok" : low ? "fail" : "fail";
+    return /*#__PURE__*/React.createElement("div", {
+      key: nr.key,
+      style: {
+        padding: "12px 14px",
+        background: i % 2 === 0 ? "#fff" : "#FAFAFA",
+        borderBottom: i < activeNutRows.length - 1 ? "1px solid " + T.border : "none"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "flex-start",
+        marginBottom: nr.min != null && nr.max != null ? 8 : 0
+      }
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        fontWeight: 500,
+        color: T.text,
+        lineHeight: 1.3
+      }
+    }, nr.label.replace(/ \(.+\)/, "")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, nr.unit)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 8
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "right"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 15,
+        fontWeight: 700,
+        color: sc,
+        lineHeight: 1
+      }
+    }, val.toFixed(2)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10,
+        color: T.muted,
+        marginTop: 1
+      }
+    }, nr.min != null ? `min ${nr.min}` : "", nr.min != null && nr.max != null ? " – " : "", nr.max != null ? `max ${nr.max}` : "")), /*#__PURE__*/React.createElement(StatusBadge, {
+      status: status,
+      text: ok ? "✓ OK" : low ? "↓ Low" : "↑ High"
+    }))), nr.min != null && nr.max != null && /*#__PURE__*/React.createElement(NutBar, {
+      minV: nr.min,
+      maxV: nr.max,
+      val: val,
+      color: nr.color,
+      sc: sc
+    }));
+  })), /*#__PURE__*/React.createElement(PrimaryBtn, {
+    onClick: onRun,
+    fullWidth: true,
+    style: {
+      height: 46
+    }
+  }, "Hitung Ulang")));
+}
+
+// ─────────────────────────────────────────────
+// EDIT MODAL
+// ─────────────────────────────────────────────
+function EditModal({
+  ing,
+  onChange,
+  onSave,
+  onDelete,
+  onClose
+}) {
+  const isNew = !!ing._isNew;
+  const valid = ing.name.trim() && ing.code.trim();
+  const fields = [{
+    key: "dm",
+    label: "Dry Matter",
+    unit: "%",
+    col: 1
+  }, {
+    key: "price",
+    label: "Harga Segar",
+    unit: "Rp/kg",
+    col: 1
+  }, {
+    key: "cp",
+    label: "Protein Kasar",
+    unit: "% BK",
+    col: 2
+  }, {
+    key: "ee",
+    label: "Lemak Kasar",
+    unit: "% BK",
+    col: 2
+  }, {
+    key: "cf",
+    label: "Serat Kasar",
+    unit: "% BK",
+    col: 2
+  }, {
+    key: "ash",
+    label: "Abu",
+    unit: "% BK",
+    col: 2
+  }, {
+    key: "tdn",
+    label: "TDN",
+    unit: "% BK",
+    col: 3
+  }, {
+    key: "me",
+    label: "ME",
+    unit: "Mcal",
+    col: 3
+  }, {
+    key: "nem",
+    label: "NEm",
+    unit: "Mcal",
+    col: 3
+  }, {
+    key: "neg",
+    label: "NEg",
+    unit: "Mcal",
+    col: 3
+  }, {
+    key: "ca",
+    label: "Kalsium",
+    unit: "% BK",
+    col: 4
+  }, {
+    key: "p",
+    label: "Fosfor",
+    unit: "% BK",
+    col: 4
+  }, {
+    key: "ndf",
+    label: "NDF",
+    unit: "% BK",
+    col: 4
+  }, {
+    key: "adf",
+    label: "ADF",
+    unit: "% BK",
+    col: 4
+  }];
+  const upd = (k, v) => onChange(p => ({
+    ...p,
+    [k]: v
+  }));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      inset: 0,
+      background: "rgba(17,24,39,0.5)",
+      zIndex: 300,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "flex-end",
+      backdropFilter: "blur(2px)"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: T.card,
+      borderRadius: "20px 20px 0 0",
+      maxHeight: "90vh",
+      display: "flex",
+      flexDirection: "column",
+      boxShadow: "0 -8px 32px rgba(0,0,0,0.12)"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "center",
+      padding: "12px 0 6px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      background: "#D1D5DB"
+    }
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      padding: "4px 20px 14px",
+      borderBottom: "1px solid " + T.border
+    }
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 16,
+      fontWeight: 700,
+      color: T.text
+    }
+  }, isNew ? "Tambah Bahan Pakan" : "Edit Bahan Pakan"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: T.muted,
+      marginTop: 2
+    }
+  }, isNew ? "Isi data lengkap bahan baru" : "Perbarui data bahan yang ada")), /*#__PURE__*/React.createElement("button", {
+    onClick: onClose,
+    style: {
+      width: 32,
+      height: 32,
+      borderRadius: 8,
+      background: "#F3F4F6",
+      border: "1px solid " + T.border,
+      color: T.textSec,
+      cursor: "pointer",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center"
+    }
+  }, /*#__PURE__*/React.createElement(IconX, {
+    size: 14
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      overflowY: "auto",
+      padding: "16px 20px 24px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement("label", {
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.textSec,
+      letterSpacing: 0.4,
+      display: "block",
+      marginBottom: 5
+    }
+  }, "NAMA BAHAN *"), /*#__PURE__*/React.createElement("input", {
+    value: ing.name,
+    onChange: e => upd("name", e.target.value),
+    placeholder: "misal: Jagung Kuning Giling",
+    style: {
+      width: "100%",
+      height: 44,
+      padding: "0 14px",
+      background: "#F9FAFB",
+      border: "1.5px solid " + T.border,
+      borderRadius: T.radius.md,
+      fontSize: 13,
+      color: T.text,
+      fontFamily: T.font,
+      outline: "none",
+      boxSizing: "border-box",
+      transition: "border-color 0.15s, box-shadow 0.15s"
+    },
+    onFocus: e => {
+      e.target.style.borderColor = T.primary;
+      e.target.style.boxShadow = "0 0 0 3px rgba(47,107,63,0.12)";
+      e.target.style.background = T.card;
+    },
+    onBlur: e => {
+      e.target.style.borderColor = T.border;
+      e.target.style.boxShadow = "none";
+      e.target.style.background = "#F9FAFB";
+    }
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "1fr 1fr",
+      gap: 10,
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.textSec,
+      letterSpacing: 0.4,
+      display: "block",
+      marginBottom: 5
+    }
+  }, "KODE *"), /*#__PURE__*/React.createElement("input", {
+    value: ing.code,
+    onChange: e => upd("code", e.target.value.toUpperCase().slice(0, 6)),
+    placeholder: "JKG",
+    style: {
+      width: "100%",
+      height: 44,
+      padding: "0 14px",
+      background: "#F9FAFB",
+      border: "1.5px solid " + T.border,
+      borderRadius: T.radius.md,
+      fontSize: 13,
+      color: T.text,
+      fontFamily: T.font,
+      outline: "none",
+      boxSizing: "border-box",
+      transition: "border-color 0.15s"
+    },
+    onFocus: e => {
+      e.target.style.borderColor = T.primary;
+      e.target.style.background = T.card;
+    },
+    onBlur: e => {
+      e.target.style.borderColor = T.border;
+      e.target.style.background = "#F9FAFB";
+    }
+  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.textSec,
+      letterSpacing: 0.4,
+      display: "block",
+      marginBottom: 5
+    }
+  }, "KATEGORI"), /*#__PURE__*/React.createElement("select", {
+    value: ing.cat,
+    onChange: e => upd("cat", e.target.value),
+    style: {
+      width: "100%",
+      height: 44,
+      padding: "0 14px",
+      background: "#F9FAFB",
+      border: "1.5px solid " + T.border,
+      borderRadius: T.radius.md,
+      fontSize: 13,
+      color: T.text,
+      fontFamily: T.font,
+      outline: "none",
+      boxSizing: "border-box",
+      cursor: "pointer",
+      appearance: "none",
+      backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%236B7280' d='M1 1l5 5 5-5'/%3E%3C/svg%3E\")",
+      backgroundRepeat: "no-repeat",
+      backgroundPosition: "right 12px center",
+      paddingRight: 32
+    }
+  }, Object.entries(CAT).map(([k, v]) => /*#__PURE__*/React.createElement("option", {
+    key: k,
+    value: k
+  }, v.label))))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      fontWeight: 600,
+      color: T.textSec,
+      letterSpacing: 0.4,
+      marginBottom: 10
+    }
+  }, "NILAI NUTRISI (BASIS BK)"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "1fr 1fr",
+      gap: 8
+    }
+  }, fields.map(f => /*#__PURE__*/React.createElement("div", {
+    key: f.key
+  }, /*#__PURE__*/React.createElement("label", {
+    style: {
+      fontSize: 11,
+      color: T.muted,
+      display: "block",
+      marginBottom: 4,
+      fontWeight: 400
+    }
+  }, f.label), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      background: "#F9FAFB",
+      border: "1px solid " + T.border,
+      borderRadius: T.radius.sm,
+      overflow: "hidden",
+      transition: "border-color 0.15s"
+    },
+    onFocusCapture: e => e.currentTarget.style.borderColor = T.primary,
+    onBlurCapture: e => e.currentTarget.style.borderColor = T.border
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "number",
+    step: "0.01",
+    value: ing[f.key] ?? 0,
+    onChange: e => upd(f.key, parseFloat(e.target.value) || 0),
+    style: {
+      flex: 1,
+      background: "none",
+      border: "none",
+      padding: "8px 10px",
+      fontSize: 13,
+      color: T.text,
+      outline: "none",
+      minWidth: 0,
+      fontFamily: T.font
+    }
+  }), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 10,
+      color: T.muted,
+      padding: "0 8px",
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+      borderLeft: "1px solid " + T.border,
+      lineHeight: "36px"
+    }
+  }, f.unit))))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 10,
+      marginTop: 20
+    }
+  }, !isNew && /*#__PURE__*/React.createElement("button", {
+    onClick: () => onDelete(ing.id),
+    style: {
+      height: 44,
+      padding: "0 16px",
+      background: T.dangerBg,
+      border: "1px solid #FCA5A5",
+      borderRadius: T.radius.md,
+      color: T.danger,
+      fontSize: 13,
+      fontWeight: 600,
+      cursor: "pointer",
+      fontFamily: T.font,
+      display: "flex",
+      alignItems: "center",
+      gap: 6,
+      whiteSpace: "nowrap",
+      transition: "all 0.15s"
+    },
+    onMouseEnter: e => {
+      e.currentTarget.style.background = "#FEE2E2";
+    },
+    onMouseLeave: e => {
+      e.currentTarget.style.background = T.dangerBg;
+    }
+  }, "Hapus"), /*#__PURE__*/React.createElement(PrimaryBtn, {
+    onClick: () => valid && onSave(ing),
+    disabled: !valid,
+    fullWidth: true
+  }, isNew ? "Tambahkan" : "Simpan Perubahan")))));
+}
+
+// ─────────────────────────────────────────────
+// RENDER
+// ─────────────────────────────────────────────
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(React.createElement(App));
+
+</script>
+</body>
+</html>
